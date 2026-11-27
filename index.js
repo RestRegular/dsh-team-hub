@@ -101,6 +101,7 @@ function createStore() {
           denyTools: Array.isArray(input.permissions?.denyTools) ? input.permissions.denyTools : (existing?.permissions?.denyTools ?? []),
           writeFiles: Array.isArray(input.permissions?.writeFiles) ? input.permissions.writeFiles : (existing?.permissions?.writeFiles ?? []),
           readFiles: Array.isArray(input.permissions?.readFiles) ? input.permissions.readFiles : (existing?.permissions?.readFiles ?? []),
+          canCreateAgent: input.permissions?.canCreateAgent === true ? true : (existing?.permissions?.canCreateAgent === true),
         },
         status: existing?.status ?? 'idle',
         lastMessage: existing?.lastMessage ?? '',
@@ -281,6 +282,9 @@ function boundariesOf(agent) {
   if (p.denyTools?.length) parts.push(`禁止使用的工具：${p.denyTools.join('、')}（这是硬约束，由系统强制执行）。`)
   if (p.writeFiles?.length) parts.push(`允许写入的文件范围：${p.writeFiles.join('、')}。`)
   if (p.readFiles?.length) parts.push(`可读文件范围：${p.readFiles.join('、')}。`)
+  parts.push(p.canCreateAgent
+    ? '你已获授权，可使用 team_hub_create_agent 创建新的 Agent 卡片。'
+    : '你未被授权创建 Agent，禁止调用 team_hub_create_agent（硬约束）。')
   return parts.join('\n')
 }
 
@@ -494,8 +498,14 @@ function registerTools(ctx, store) {
         sessionId: { type: 'string', description: '要绑定的会话 id（可选）' },
       },
       output: jsonOut,
-      async execute(args) {
-        const agent = store.upsertAgent(args)
+      async execute(args, exec) {
+        const callerSession = exec?.agent?.session?.id
+        const caller = callerSession && store.findBySession(callerSession)
+        // 只有被显式授权 canCreateAgent 的 Agent 才能创建其它 Agent；面板/无会话调用视为人类操作，放行。
+        if (caller && caller.permissions?.canCreateAgent !== true) {
+          return `权限不足：Agent「${caller.name}」未被授权创建 Agent。请在卡片「编辑 → 高级设定」里勾选「允许该 Agent 创建其他 Agent」。`
+        }
+        const agent = store.upsertAgent({ ...args, workspaceId: args.workspaceId ?? caller?.workspaceId ?? null })
         return `已创建 Agent ${agent.name}，id=${agent.id}。可再绑定会话或在面板里操作。`
       },
     }),
@@ -571,6 +581,10 @@ function registerPolicies(ctx, store) {
         const name = execution?.name ?? execution?.tool?.name ?? execution?.call?.name
         if (agent?.permissions?.denyTools?.includes(name)) {
           return { reason: `团队权限策略禁止 Agent「${agent.name}」使用工具 ${name}` }
+        }
+        // 创建 Agent 单独授权：未勾选 canCreateAgent 的会话一律拦截。
+        if (name === 'team_hub_create_agent' && agent && agent.permissions?.canCreateAgent !== true) {
+          return { reason: `Agent「${agent.name}」未被授权创建 Agent，请在编辑→高级设定里勾选 canCreateAgent` }
         }
         return undefined
       } catch { return undefined }

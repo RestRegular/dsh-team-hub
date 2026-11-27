@@ -42,6 +42,16 @@
         done: '已完成', failed: '失败', archived: '已归档',
       }
       function statusOf(agent) { return agent?.sessionId ? (agent.status || 'idle') : 'uninstantiated' }
+      /** 以会话的实时 running 状态为准：结束的会话不再停留在橙色 working。 */
+      function effectiveStatus(agent, statusMap) {
+        const base = statusOf(agent)
+        if (!agent?.sessionId || !statusMap) return base
+        const st = typeof statusMap.get === 'function' ? statusMap.get(agent.sessionId) : null
+        if (!st) return base
+        if (st.running === true) return 'working'
+        if (base === 'working') return 'idle'
+        return base
+      }
       function initText(agent) {
         const p = [`你现在是团队中的「${agent.name}」。`]
         if (agent.identity) p.push(`身份：${agent.identity}`)
@@ -50,6 +60,9 @@
         if (perm.denyTools?.length) p.push(`禁止使用的工具：${perm.denyTools.join('、')}（硬约束，由系统强制执行）。`)
         if (perm.writeFiles?.length) p.push(`允许写入的文件范围：${perm.writeFiles.join('、')}。`)
         if (perm.readFiles?.length) p.push(`可读文件范围：${perm.readFiles.join('、')}。`)
+        p.push(perm.canCreateAgent
+          ? '你已获授权，可使用 team_hub_create_agent 在团队画布上创建新的 Agent 卡片。'
+          : '你未被授权创建 Agent，请不要调用 team_hub_create_agent（硬约束，由系统强制执行）。')
         p.push('请确认已了解上述设定，等待团队协作消息。')
         return p.join('\n')
       }
@@ -180,7 +193,7 @@
 .th-compact .th-btn { padding:4px 8px; font-size:11px; }
 .th-compact .th-zoom button { width:20px; height:20px; }
 .th-compact .th-zoom span { min-width:38px; font-size:10px; }
-.th-compact .th-activity { display:none; }
+.th-compact .th-activity { width:200px; max-height:42%; top:auto; bottom:12px; right:10px; font-size:11px; padding:10px; }
 .th-bar { display:flex; align-items:center; gap:10px; padding:10px 16px; border-bottom:1px solid var(--dsw-alias-border-l1); background:var(--dsw-alias-bg-layer-1); flex:0 0 auto; z-index:5; flex-wrap:wrap; }
 .th-title { font-size:15px; font-weight:650; letter-spacing:.2px; display:flex; align-items:center; gap:8px; }
 .th-title svg { color:var(--dsw-alias-brand-primary); }
@@ -263,6 +276,9 @@
 .th-textarea.th-sm { min-height:58px; }
 .th-textarea.th-xs { min-height:44px; }
 .th-form .th-modal-foot { padding:0 18px 16px; }
+.th-check { display:flex; align-items:center; gap:8px; font-size:12px; color:var(--dsw-alias-label-primary); cursor:pointer; margin:2px 0 6px; }
+.th-check input { width:15px; height:15px; accent-color:var(--dsw-alias-brand-primary); cursor:pointer; }
+.th-hint { font-size:10.5px; color:var(--dsw-alias-label-secondary); line-height:1.5; margin-bottom:12px; }
 .th-bind { background:var(--dsw-alias-bg-layer-2); border:1px solid var(--dsw-alias-border-l1); border-radius:8px; padding:8px 10px; font-size:11.5px; color:var(--dsw-alias-label-secondary); margin-bottom:14px; }
 .th-input, .th-textarea { width:100%; box-sizing:border-box; background:var(--dsw-alias-bg-base); color:var(--dsw-alias-label-primary); border:1px solid var(--dsw-alias-border-l2); border-radius:8px; padding:8px 10px; font-size:12.5px; font-family:inherit; transition:border-color .16s ease; }
 .th-input:focus, .th-textarea:focus { outline:none; border-color:var(--dsw-alias-brand-primary); }
@@ -372,8 +388,8 @@
         )
       }
 
-      function AgentCard({ agent, feed, notices, onDragStart, onMessage, onOpen, onEdit, onRemove, onStatus, onInstantiate, onRefresh, onLogs }) {
-        const status = statusOf(agent)
+      function AgentCard({ agent, feed, notices, statusMap, onDragStart, onMessage, onOpen, onEdit, onRemove, onStatus, onInstantiate, onRefresh, onLogs }) {
+        const status = effectiveStatus(agent, statusMap)
         const sid = agent.sessionId
         const extra = sid ? (notices[sid] || []) : []
         const all = [...feed, ...extra.map((n) => ({ kind: n.kind, text: n.text, seq: n.ts }))]
@@ -422,7 +438,7 @@
       }
 
       function AgentForm({ agent, t, workspaceTitle, onClose, onSave }) {
-        const [form, setForm] = useState(agent || { icon: '🤖', name: '', identity: '', duties: '', permissions: { denyTools: '', writeFiles: '', readFiles: '' } })
+        const [form, setForm] = useState(agent || { icon: '🤖', name: '', identity: '', duties: '', permissions: { denyTools: '', writeFiles: '', readFiles: '', canCreateAgent: false } })
         const [tab, setTab] = useState('basic')
         const set = (k, v) => setForm((f) => ({ ...f, [k]: v }))
         const setPerm = (k, v) => setForm((f) => ({ ...f, permissions: { ...f.permissions, [k]: v } }))
@@ -458,6 +474,11 @@
                       field(t('writeFiles'), h('textarea', { className: 'th-textarea th-xs', value: form.permissions.writeFiles || '', onChange: (e) => setPerm('writeFiles', e.target.value), placeholder: '每行一个可写路径（提示约束）' })),
                       field(t('readFiles'), h('textarea', { className: 'th-textarea th-xs', value: form.permissions.readFiles || '', onChange: (e) => setPerm('readFiles', e.target.value), placeholder: '每行一个可读路径（提示约束）' })),
                     ),
+                    h('label', { className: 'th-check' },
+                      h('input', { type: 'checkbox', checked: !!form.permissions.canCreateAgent, onChange: (e) => setPerm('canCreateAgent', e.target.checked) }),
+                      h('span', null, t('canCreateAgent')),
+                    ),
+                    h('div', { className: 'th-hint' }, t('canCreateAgentHint')),
                   ),
             ),
             h('div', { className: 'th-modal-foot' },
@@ -470,6 +491,7 @@
                     denyTools: split(form.permissions.denyTools),
                     writeFiles: split(form.permissions.writeFiles),
                     readFiles: split(form.permissions.readFiles),
+                    canCreateAgent: !!form.permissions.canCreateAgent,
                   },
                 }),
               }, t('save')),
@@ -643,9 +665,9 @@
         return selected
       }
 
-      function AgentNode({ agent, ctx, notices, ...handlers }) {
+      function AgentNode({ agent, ctx, notices, statusMap, ...handlers }) {
         const feed = useAgentFeed(ctx, agent.sessionId)
-        return h(AgentCard, { agent, feed, notices, ...handlers })
+        return h(AgentCard, { agent, feed, notices, statusMap, ...handlers })
       }
 
       function TeamHubPage(props) {
@@ -655,6 +677,8 @@
         const openSession = props.openSession
         const useWorkspaces = props.useWorkspaces
         const useSessions = props.useSessions
+        const useSessionStatus = props.useSessionStatus
+        const statusMap = useSessionStatus ? useSessionStatus((s) => s) : null
         const recentWs = useWorkspaces ? useWorkspaces((s) => pickRecentWorkspace(s.items, null)) : null
         const sessionByIds = useSessions ? useSessions((s) => s.byId) : null
         // 右侧栏画布绑定「当前会话所属的工作区」——从哪个会话打开就绑哪个工作区。
@@ -739,6 +763,8 @@
           const el = canvasRef.current
           if (!el) return
           const onWheel = (ev) => {
+            // 协作动态面板自己滚动，不让画布吞掉滚轮。
+            if (ev.target?.closest?.('.th-activity')) return
             ev.preventDefault()
             const rect = el.getBoundingClientRect()
             const mx = ev.clientX - rect.left, my = ev.clientY - rect.top
@@ -768,6 +794,7 @@
           const down = (ev) => {
             if (ev.button !== 0) return
             if (ev.target.closest('.th-node')) return // 卡片拖拽交给 onDragStart
+            if (ev.target.closest('.th-activity')) return // 协作动态面板可交互，不触发平移
             drag = { x: ev.clientX, y: ev.clientY, pan: { ...panRef.current } }
             el.classList.add('th-panning')
             setPanning(true)
@@ -982,6 +1009,11 @@
             ),
             h('span', { className: 'th-sub' }, `${agents.length} 个 Agent · Ctrl+滚轮缩放`),
             h('span', { className: 'th-spacer' }),
+            props.compact ? h('button', {
+              className: 'th-btn primary',
+              title: t('expandCanvas') || '切回整个画布',
+              onClick: () => ctx.layout?.selectPanel?.(PANEL_ID),
+            }, (props.compact ? '⤢ ' : '') + (t('expandCanvas') || '切回整个画布')) : null,
             h('div', { className: 'th-zoom' },
               h('button', { title: '缩小', onClick: () => setZoomClamped(zoom - 0.1) }, '−'),
               h('span', { title: 'Ctrl+滚轮缩放' }, `${Math.round(zoom * 100)}%`),
@@ -1011,7 +1043,7 @@
                   }),
                 ),
                 agents.map((a) => h(AgentNode, {
-                  key: a.id, agent: a, ctx, notices,
+                  key: a.id, agent: a, ctx, notices, statusMap,
                   onDragStart,
                   onMessage: (ag) => setComposer({ agent: ag }),
                   onOpen: openInSplit,
@@ -1022,14 +1054,14 @@
                   onRefresh: (ag) => setRefreshing(ag),
                   onLogs: (ag) => setLogAgent(ag),
                 })),
-                activity.length > 0 && h('div', { className: 'th-activity' },
-                  h('div', { className: 'th-activity-title' }, t('activity')),
-                  activity.map((l) => h('div', { className: 'th-log', key: l.id },
-                    h('div', { dangerouslySetInnerHTML: { __html: l.text } }),
-                    h('span', { className: 'th-log-time' }, l.at),
-                  )),
-                ),
               ),
+            ),
+            activity.length > 0 && h('div', { className: 'th-activity' },
+              h('div', { className: 'th-activity-title' }, t('activity')),
+              activity.map((l) => h('div', { className: 'th-log', key: l.id },
+                h('div', { dangerouslySetInnerHTML: { __html: l.text } }),
+                h('span', { className: 'th-log-time' }, l.at),
+              )),
             ),
           ),
           h('div', { className: `th-toast ${toast ? 'show' : ''}` }, toast),
@@ -1059,7 +1091,8 @@
           defaultSavePrompt: '请总结当前进度与待办，写入你的记忆，方便在新会话中恢复。完成后回复“已保存”。',
           defaultRestorePrompt: '请从记忆中恢复之前的进度与待办，继续工作。',
           startRefresh: '开始刷新', refreshing: '正在刷新…',
-          activity: '协作动态',
+          activity: '协作动态', expandCanvas: '切回整个画布',
+          canCreateAgent: '允许该 Agent 创建其他 Agent（硬约束）', canCreateAgentHint: '勾选后该 Agent 才可使用 team_hub_create_agent 工具；未勾选将被系统拦截。',
         },
         en: {
           title: 'Team Hub', panel: 'Team canvas', workspaceAction: 'Open in Team Hub', refresh: 'Refresh', newAgent: 'New agent',
@@ -1076,7 +1109,8 @@
           defaultSavePrompt: 'Summarize your current progress and TODOs into memory so a new session can resume. Reply "saved" when done.',
           defaultRestorePrompt: 'Resume your previous progress and TODOs from memory, then continue working.',
           startRefresh: 'Start refresh', refreshing: 'Refreshing…',
-          activity: 'Activity',
+          activity: 'Activity', expandCanvas: 'Back to full canvas',
+          canCreateAgent: 'Allow this agent to create other agents (hard constraint)', canCreateAgentHint: 'Only when checked can this agent use the team_hub_create_agent tool; otherwise it is blocked by the system.',
         },
       }
 
