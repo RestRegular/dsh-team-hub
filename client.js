@@ -738,6 +738,8 @@
         const ctx = props.ctx
         const t = props.t || ((k) => k)
         const openSession = props.openSession
+        // 提前声明：下方 pickedWs / expand 按钮会用到，放在 hook 计算之前避免 TDZ。
+        const [selectedWsId, setSelectedWsId] = useState(null)
         const useWorkspaces = props.useWorkspaces
         const useSessions = props.useSessions
         const useSessionStatus = props.useSessionStatus
@@ -783,7 +785,6 @@
         const [pulses, setPulses] = useState([])
         // 侧栏概览：compact 默认展示全部工作区画布缩略图，点选后进入该工作区画布。
         const [overviewMode, setOverviewMode] = useState(!!props.compact)
-        const [selectedWsId, setSelectedWsId] = useState(null)
         const [allBoards, setAllBoards] = useState({})
         const [showMessages, setShowMessages] = useState(true)
         const [zoom, setZoom] = useState(props.compact ? 0.6 : 1)
