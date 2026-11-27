@@ -1,0 +1,609 @@
+/**
+ * @restregular/dsh-team-hub — Host half.
+ *
+ * 四个半边，任一失败只记日志、绝不把异常抛回 cordis（desktop fail-loud：
+ * 一个 entry 失败会拖垮整个应用）：
+ *   1) ctx.teamHub 服务：看板状态的读写与 JSON 持久化；
+ *   2) HTTP API /team-hub/api：给 Client 画布面板读写状态（带宿主围栏鉴权）；
+ *   3) Agent 工具：列出 Agent、派任务/发消息、查状态、取回复、建卡片；
+ *   4) 权限：tools.guard 硬拦截 + per-agent inject 软约束。
+ */
+
+import { randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
+
+const NS = 'dsh-team-hub'
+const log = (...a) => console.log(`[${NS}]`, ...a)
+const warn = (...a) => console.warn(`[${NS}]`, ...a)
+
+function part(label, fn) {
+  try { fn() } catch (error) { warn(`${label} 未能加载(已忽略):`, error?.message ?? String(error)) }
+}
+
+/* ------------------------------------------------------------------ 存储 */
+
+function boardPath() {
+  const base = process.env.DSH_HOME
+    || (process.env.USERPROFILE ? join(process.env.USERPROFILE, '.dsh') : null)
+    || (process.env.HOME ? join(process.env.HOME, '.dsh') : null)
+  if (!base) throw new Error('无法定位 DSH_HOME 用户目录')
+  return join(base, 'team-hub', 'board.json')
+}
+
+function defaultBoard() {
+  return { version: 1, agents: [], removed: [], messages: [], tasks: [], toolLogs: [], publicTasks: [], updatedAt: 0 }
+}
+
+function loadBoard(file) {
+  try {
+    if (!existsSync(file)) return defaultBoard()
+    const parsed = JSON.parse(readFileSync(file, 'utf8'))
+    if (!parsed || typeof parsed !== 'object') return defaultBoard()
+    return {
+      version: 1,
+      agents: Array.isArray(parsed.agents) ? parsed.agents : [],
+      removed: Array.isArray(parsed.removed) ? parsed.removed : [],
+      messages: Array.isArray(parsed.messages) ? parsed.messages : [],
+      tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
+      toolLogs: Array.isArray(parsed.toolLogs) ? parsed.toolLogs : [],
+      publicTasks: Array.isArray(parsed.publicTasks) ? parsed.publicTasks : [],
+      updatedAt: Number(parsed.updatedAt) || 0,
+    }
+  } catch (error) {
+    warn('看板读取失败，使用空看板:', error?.message)
+    return defaultBoard()
+  }
+}
+
+function createStore() {
+  const file = boardPath()
+  let board = loadBoard(file)
+  const save = () => {
+    try {
+      mkdirSync(dirname(file), { recursive: true })
+      board.updatedAt = Date.now()
+      writeFileSync(file, JSON.stringify(board, null, 2), 'utf8')
+    } catch (error) { warn('看板写入失败:', error?.message) }
+  }
+  const snapshot = (workspaceId) => {
+    const copy = JSON.parse(JSON.stringify(board))
+    if (workspaceId) {
+      copy.agents = copy.agents.filter((a) => a.workspaceId === workspaceId)
+      const ids = new Set(copy.agents.map((a) => a.id))
+      copy.messages = copy.messages.filter((m) => ids.has(m.from) || ids.has(m.to))
+      copy.tasks = copy.tasks.filter((t) => ids.has(t.from) || ids.has(t.to))
+    }
+    return copy
+  }
+  const findAgent = (id) => board.agents.find((a) => a.id === id)
+  const findBySession = (sessionId) => board.agents.find((a) => a.sessionId === sessionId)
+  return {
+    file, snapshot, save, findAgent, findBySession,
+    upsertAgent(input) {
+      const id = String(input.id || randomUUID())
+      const existing = findAgent(id)
+      const agent = {
+        id,
+        workspaceId: input.workspaceId ?? existing?.workspaceId ?? null,
+        sessionId: input.sessionId ?? existing?.sessionId ?? null,
+        icon: input.icon ?? existing?.icon ?? '🤖',
+        name: String(input.name ?? existing?.name ?? 'Agent').slice(0, 80),
+        identity: String(input.identity ?? existing?.identity ?? '').slice(0, 2000),
+        duties: String(input.duties ?? existing?.duties ?? '').slice(0, 4000),
+        savePrompt: String(input.savePrompt ?? existing?.savePrompt ?? '').slice(0, 4000),
+        restorePrompt: String(input.restorePrompt ?? existing?.restorePrompt ?? '').slice(0, 4000),
+        x: Number.isFinite(input.x) ? input.x : (existing?.x ?? 80),
+        y: Number.isFinite(input.y) ? input.y : (existing?.y ?? 80),
+        permissions: {
+          denyTools: Array.isArray(input.permissions?.denyTools) ? input.permissions.denyTools : (existing?.permissions?.denyTools ?? []),
+          writeFiles: Array.isArray(input.permissions?.writeFiles) ? input.permissions.writeFiles : (existing?.permissions?.writeFiles ?? []),
+          readFiles: Array.isArray(input.permissions?.readFiles) ? input.permissions.readFiles : (existing?.permissions?.readFiles ?? []),
+        },
+        status: existing?.status ?? 'idle',
+        lastMessage: existing?.lastMessage ?? '',
+        updatedAt: Date.now(),
+      }
+      if (existing) Object.assign(existing, agent)
+      else board.agents.push(agent)
+      save()
+      return agent
+    },
+    moveAgent({ id, x, y }) {
+      const agent = findAgent(id)
+      if (!agent) return null
+      agent.x = Number(x) || 0
+      agent.y = Number(y) || 0
+      agent.updatedAt = Date.now()
+      save()
+      return agent
+    },
+    /** 移除 = 软删除：卡片移入 removed 列表，保留 sessionId 以便会话恢复时还原。 */
+    removeAgent(id) {
+      const i = board.agents.findIndex((a) => a.id === id)
+      if (i < 0) return false
+      const [agent] = board.agents.splice(i, 1)
+      board.removed = Array.isArray(board.removed) ? board.removed : []
+      board.removed.push({ ...agent, removedAt: Date.now() })
+      if (board.removed.length > 500) board.removed.splice(0, board.removed.length - 500)
+      board.messages = board.messages.filter((m) => m.from !== id && m.to !== id)
+      board.tasks = board.tasks.filter((t) => t.from !== id && t.to !== id)
+      save()
+      return true
+    },
+    restoreAgent(id) {
+      board.removed = Array.isArray(board.removed) ? board.removed : []
+      const i = board.removed.findIndex((a) => a.id === id)
+      if (i < 0) return false
+      const [agent] = board.removed.splice(i, 1)
+      delete agent.removedAt
+      agent.status = agent.sessionId ? 'idle' : 'uninstantiated'
+      agent.updatedAt = Date.now()
+      if (!board.agents.some((a) => a.id === id)) board.agents.push(agent)
+      save()
+      return agent
+    },
+    removedAgents(workspaceId) {
+      const list = Array.isArray(board.removed) ? board.removed : []
+      return workspaceId ? list.filter((a) => a.workspaceId === workspaceId) : list.slice()
+    },
+    addMessage({ from, to, text, kind = 'message' }) {
+      const record = { id: randomUUID(), from, to, text: String(text).slice(0, 8000), kind, createdAt: Date.now(), status: 'sent' }
+      board.messages.push(record)
+      if (board.messages.length > 500) board.messages.splice(0, board.messages.length - 500)
+      const target = findAgent(to)
+      if (target) { target.lastMessage = record.text; target.status = 'working'; target.updatedAt = Date.now() }
+      save()
+      return record
+    },
+    addTask({ from, to, text }) {
+      const task = { id: randomUUID(), from, to, text: String(text).slice(0, 8000), status: 'queued', createdAt: Date.now() }
+      board.tasks.push(task)
+      if (board.tasks.length > 500) board.tasks.splice(0, board.tasks.length - 500)
+      const target = findAgent(to)
+      if (target) { target.lastMessage = text; target.status = 'working'; target.updatedAt = Date.now() }
+      save()
+      return task
+    },
+    markDone(sessionId, text) {
+      const agent = findBySession(sessionId)
+      if (!agent) return false
+      agent.status = 'done'
+      agent.lastMessage = String(text ?? '').slice(0, 8000)
+      agent.updatedAt = Date.now()
+      save()
+      return true
+    },
+    /** 本插件工具调用日志（每次 team_hub_* 工具执行记一条）。 */
+    logTool({ agentId, tool, detail }) {
+      board.toolLogs = Array.isArray(board.toolLogs) ? board.toolLogs : []
+      board.toolLogs.push({
+        id: randomUUID(),
+        agentId: agentId || null,
+        tool: String(tool || ''),
+        detail: String(detail ?? '').slice(0, 4000),
+        at: Date.now(),
+      })
+      if (board.toolLogs.length > 1000) board.toolLogs.splice(0, board.toolLogs.length - 1000)
+      save()
+    },
+    toolLogs(agentId) {
+      const list = Array.isArray(board.toolLogs) ? board.toolLogs : []
+      return agentId ? list.filter((l) => l.agentId === agentId) : list.slice()
+    },
+    /** 公开团队任务（对所有 Agent 可见）。 */
+    listPublicTasks() {
+      board.publicTasks = Array.isArray(board.publicTasks) ? board.publicTasks : []
+      return board.publicTasks.slice()
+    },
+    setPublicTask({ id, title, detail, status, ownerId }) {
+      board.publicTasks = Array.isArray(board.publicTasks) ? board.publicTasks : []
+      const tid = id || randomUUID()
+      const existing = board.publicTasks.find((t) => t.id === tid)
+      const task = {
+        id: tid,
+        title: String(title ?? existing?.title ?? '未命名任务').slice(0, 200),
+        detail: String(detail ?? existing?.detail ?? '').slice(0, 8000),
+        status: String(status ?? existing?.status ?? 'open'),
+        ownerId: ownerId ?? existing?.ownerId ?? null,
+        updatedAt: Date.now(),
+        createdAt: existing?.createdAt ?? Date.now(),
+      }
+      if (existing) Object.assign(existing, task)
+      else board.publicTasks.push(task)
+      save()
+      return task
+    },
+    removePublicTask(id) {
+      board.publicTasks = Array.isArray(board.publicTasks) ? board.publicTasks : []
+      const i = board.publicTasks.findIndex((t) => t.id === id)
+      if (i < 0) return false
+      board.publicTasks.splice(i, 1)
+      save()
+      return true
+    },
+  }
+}
+
+/* --------------------------------------------------------- 会话调用辅助 */
+
+function abortSignal() {
+  const c = new AbortController()
+  setTimeout(() => c.abort(), 30_000).unref?.()
+  return c.signal
+}
+
+async function sessionPrompt(ctx, agent, text) {
+  const controller = ctx.get('sessionController')
+  if (!controller || typeof controller.prompt !== 'function') throw new Error('sessionController 不可用')
+  const res = await controller.prompt({
+    requestId: randomUUID(),
+    sessionId: agent.sessionId,
+    mode: 'queue',
+    content: [{ type: 'text', text }],
+    clientTimeZone: 'Asia/Shanghai',
+  }, abortSignal())
+  if (res && res.ok === false) throw new Error(res.error?.message || 'session/prompt 失败')
+  return true
+}
+
+async function sessionState(ctx, sessionId) {
+  const controller = ctx.get('sessionController')
+  if (!controller || typeof controller.state !== 'function') return null
+  const res = await controller.state({ sessionId }, abortSignal())
+  if (res && res.ok === false) return null
+  return res?.value ?? res ?? null
+}
+
+async function sessionReply(ctx, sessionId, maxMessages = 12) {
+  const controller = ctx.get('sessionController')
+  if (!controller || typeof controller.wait !== 'function') return ''
+  const res = await controller.wait({ sessionId, timeoutMs: 8000, maxMessages }, abortSignal())
+  if (res && res.ok === false) return ''
+  const value = res?.value ?? res
+  const records = value?.output?.records ?? []
+  for (const record of records) {
+    const content = record?.event?.data?.message?.content
+    if (record?.event?.type !== 'assistant/message' || !Array.isArray(content)) continue
+    const text = content.filter((b) => b?.type === 'text').map((b) => b.text).join('')
+    if (text) return text.slice(0, 8000)
+  }
+  return ''
+}
+
+function boundariesOf(agent) {
+  const parts = [`你是团队中的「${agent.name}」。`]
+  if (agent.identity) parts.push(`身份：${agent.identity}`)
+  if (agent.duties) parts.push(`职责边界：${agent.duties}`)
+  const p = agent.permissions ?? {}
+  if (p.denyTools?.length) parts.push(`禁止使用的工具：${p.denyTools.join('、')}（这是硬约束，由系统强制执行）。`)
+  if (p.writeFiles?.length) parts.push(`允许写入的文件范围：${p.writeFiles.join('、')}。`)
+  if (p.readFiles?.length) parts.push(`可读文件范围：${p.readFiles.join('、')}。`)
+  return parts.join('\n')
+}
+
+/* --------------------------------------------------------------- HTTP API */
+
+function refuseRequest(ctx, req) {
+  let connection
+  try { connection = ctx.get('connection') } catch { connection = undefined }
+  const gate = connection?.requestRejection
+  if (typeof gate === 'function') {
+    try {
+      const status = gate.call(connection, req)
+      return typeof status === 'number' ? status : undefined
+    } catch { return 403 }
+  }
+  return undefined
+}
+
+function writeJson(res, body, status = 200) {
+  try {
+    res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
+    res.end(JSON.stringify(body))
+  } catch { /* 客户端断开 */ }
+}
+
+async function readBody(req) {
+  const chunks = []
+  for await (const chunk of req) chunks.push(chunk)
+  const raw = Buffer.concat(chunks).toString('utf8')
+  if (!raw) return {}
+  try { return JSON.parse(raw) } catch { throw new Error('请求体不是合法 JSON') }
+}
+
+function mountApi(ctx, store) {
+  ctx.inject(['webServer'], (svcCtx) => {
+    const webServer = svcCtx.get('webServer')
+    if (!webServer || typeof webServer.register !== 'function') {
+      warn('webServer 不可用，面板 API 不注册')
+      return
+    }
+    svcCtx.effect(() => webServer.register({
+      kind: 'prefix',
+      path: '/team-hub/api',
+      handler: async (req, res) => {
+        const refusal = refuseRequest(ctx, req)
+        if (refusal) return writeJson(res, { ok: false, error: { message: refusal === 401 ? '请先登录 DSH' : '不受信任的请求' } }, refusal)
+        try {
+          const url = new URL(req.url || '/', 'http://localhost')
+          const path = url.pathname.replace(/^\/team-hub\/api/, '') || '/state'
+          const method = (req.method || 'GET').toUpperCase()
+
+          if (path === '/state' && method === 'GET') {
+            return writeJson(res, { ok: true, value: store.snapshot(url.searchParams.get('workspaceId') || undefined), file: store.file })
+          }
+          if (path === '/agent' && method === 'POST') return writeJson(res, { ok: true, value: store.upsertAgent(await readBody(req)) })
+          if (path === '/agent' && method === 'DELETE') {
+            const id = url.searchParams.get('id')
+            return writeJson(res, { ok: true, value: store.removeAgent(id) })
+          }
+          if (path === '/removed' && method === 'GET') {
+            return writeJson(res, { ok: true, value: store.removedAgents(url.searchParams.get('workspaceId') || undefined) })
+          }
+          if (path === '/restore' && method === 'POST') {
+            const body = await readBody(req)
+            return writeJson(res, { ok: true, value: store.restoreAgent(body.id) })
+          }
+          if (path === '/move' && method === 'POST') return writeJson(res, { ok: true, value: store.moveAgent(await readBody(req)) })
+          if (path === '/task' && method === 'POST') {
+            const body = await readBody(req)
+            const target = store.findAgent(body.to)
+            if (!target?.sessionId) return writeJson(res, { ok: false, error: { message: '目标 Agent 未绑定会话' } }, 400)
+            const task = store.addTask(body)
+            try { await sessionPrompt(ctx, target, `【团队任务·来自 ${body.from ?? '面板'}】\n${body.text}\n\n完成后简述结果。`) }
+            catch (error) { task.status = 'failed'; store.save() }
+            return writeJson(res, { ok: true, value: task })
+          }
+          if (path === '/message' && method === 'POST') {
+            const body = await readBody(req)
+            const target = store.findAgent(body.to)
+            if (!target?.sessionId) return writeJson(res, { ok: false, error: { message: '目标 Agent 未绑定会话' } }, 400)
+            const message = store.addMessage(body)
+            try { await sessionPrompt(ctx, target, `【团队消息·来自 ${body.from ?? '面板'}】\n${body.text}`) }
+            catch (error) { message.status = 'failed'; store.save() }
+            return writeJson(res, { ok: true, value: message })
+          }
+          if (path === '/status' && method === 'GET') {
+            const agent = store.findAgent(url.searchParams.get('id'))
+            if (!agent?.sessionId) return writeJson(res, { ok: true, value: null })
+            return writeJson(res, { ok: true, value: await sessionState(ctx, agent.sessionId) })
+          }
+          if (path === '/reply' && method === 'GET') {
+            const agent = store.findAgent(url.searchParams.get('id'))
+            if (!agent?.sessionId) return writeJson(res, { ok: true, value: '' })
+            return writeJson(res, { ok: true, value: await sessionReply(ctx, agent.sessionId) })
+          }
+          if (path === '/tool-logs' && method === 'GET') {
+            return writeJson(res, { ok: true, value: store.toolLogs(url.searchParams.get('agentId') || undefined) })
+          }
+          if (path === '/public-tasks' && method === 'GET') {
+            return writeJson(res, { ok: true, value: store.listPublicTasks() })
+          }
+          if (path === '/public-task' && method === 'POST') {
+            return writeJson(res, { ok: true, value: store.setPublicTask(await readBody(req)) })
+          }
+          if (path === '/public-task' && method === 'DELETE') {
+            return writeJson(res, { ok: true, value: store.removePublicTask(url.searchParams.get('id')) })
+          }
+          return writeJson(res, { ok: false, error: { message: '未知接口' } }, 404)
+        } catch (error) {
+          writeJson(res, { ok: false, error: { message: error?.message || String(error) } }, 500)
+        }
+      },
+    }))
+    log('面板 API 已注册 /team-hub/api')
+  })
+}
+
+/* ----------------------------------------------------------------- 工具 */
+
+const textOut = (value) => [{ type: 'text', text: value }]
+const jsonOut = { schema: { type: 'string' }, render: (_args, value) => textOut(value) }
+const agentLine = (a) => `${a.name}${a.sessionId ? ` (${a.sessionId})` : ''}${a.status ? ` [${a.status}]` : ''}`
+
+function registerTools(ctx, store) {
+  /** 按 id 或名称解析 Agent（名称支持精确与包含匹配，方便 Agent 之间用名字互找）。 */
+  const resolveAgent = (ref) => {
+    if (!ref) return undefined
+    const key = String(ref).trim()
+    const agents = store.snapshot().agents
+    return agents.find((a) => a.id === key)
+      || agents.find((a) => a.name === key)
+      || agents.find((a) => a.name.includes(key))
+  }
+
+  const tools = [
+    defineTool({
+      name: 'team_hub_list_agents',
+      description: '列出团队画布上的 Agent 及其会话、状态与职责，便于决定把任务派给谁。',
+      parameters: {},
+      output: jsonOut,
+      async execute() {
+        const agents = store.snapshot().agents
+        return agents.length ? agents.map(agentLine).join('\n') : '团队看板目前没有 Agent。'
+      },
+    }),
+    defineTool({
+      name: 'team_hub_find_agent',
+      description: '按名称或 id 查找某个 Agent，返回它的 id、会话、状态与职责边界。Agent 之间可用名字互相查找。',
+      parameters: { name: { type: 'string', required: true, description: 'Agent 名称或 id，支持部分匹配' } },
+      output: jsonOut,
+      async execute(args) {
+        const found = resolveAgent(args.name)
+        if (!found) return `未找到名为「${args.name}」的 Agent。可用 team_hub_list_agents 查看全部。`
+        return agentLine(found) + (found.duties ? `\n职责：${found.duties}` : '')
+      },
+    }),
+    defineTool({
+      name: 'team_hub_send',
+      description: '给另一个 Agent 发送消息或派发任务（两者同一入口）：消息会排队进入目标会话，并在画布上显示两卡片之间的传递动画。可用名称或 id 指定目标。',
+      parameters: {
+        name: { type: 'string', description: '目标 Agent 的名称或 id（名称支持部分匹配）' },
+        agentId: { type: 'string', description: '目标 Agent 的 id（与 name 二选一；都填优先 name）' },
+        text: { type: 'string', required: true, description: '消息或任务正文' },
+      },
+      output: jsonOut,
+      async execute(args, exec) {
+        const target = resolveAgent(args.name || args.agentId)
+        if (!target) return `未找到 Agent: ${args.name || args.agentId}`
+        if (!target.sessionId) return `Agent ${target.name} 还未实例化，无法接收消息`
+        // 用调用方的会话解析出真实发送者，画布才能把两个 Agent 连起来。
+        const callerSession = exec?.agent?.session?.id
+        const caller = callerSession && store.findBySession(callerSession)
+        const record = store.addMessage({ from: caller?.id || 'agent', to: target.id, text: args.text, kind: 'message' })
+        try {
+          await sessionPrompt(ctx, target, `【团队消息·来自 ${caller?.name || '团队'}】\n${args.text}`)
+          return `已发送消息给 ${target.name}，记录 ${record.id}。`
+        } catch (error) { record.status = 'failed'; store.save(); return `发送失败: ${error?.message}` }
+      },
+    }),
+    defineTool({
+      name: 'team_hub_status',
+      description: '查询某个 Agent 会话的运行状态（是否运行中、队列等）。',
+      parameters: { name: { type: 'string', description: 'Agent 名称或 id' }, agentId: { type: 'string', description: 'Agent id（与 name 二选一）' } },
+      output: jsonOut,
+      async execute(args) {
+        const agent = resolveAgent(args.name || args.agentId)
+        if (!agent?.sessionId) return '未找到该 Agent 或其未绑定会话'
+        const state = await sessionState(ctx, agent.sessionId)
+        return state ? JSON.stringify(state) : '状态暂不可用'
+      },
+    }),
+    defineTool({
+      name: 'team_hub_reply',
+      description: '读取某个 Agent 会话最近一条最终回复；会等待约 8 秒。',
+      parameters: { name: { type: 'string', description: 'Agent 名称或 id' }, agentId: { type: 'string', description: 'Agent id（与 name 二选一）' }, maxMessages: { type: 'number', description: '最多读取几条记录，默认 12' } },
+      output: jsonOut,
+      async execute(args) {
+        const agent = resolveAgent(args.name || args.agentId)
+        if (!agent?.sessionId) return '未找到该 Agent 或其未绑定会话'
+        return await sessionReply(ctx, agent.sessionId, args.maxMessages) || '暂无回复'
+      },
+    }),
+    defineTool({
+      name: 'team_hub_create_agent',
+      description: '在团队画布上新建一张 Agent 卡片，可指定图标、名称、身份与职责边界。',
+      parameters: {
+        name: { type: 'string', required: true, description: 'Agent 名称' },
+        icon: { type: 'string', description: '一个 emoji 图标，默认 🤖' },
+        identity: { type: 'string', description: '身份设定' },
+        duties: { type: 'string', description: '职责边界' },
+        sessionId: { type: 'string', description: '要绑定的会话 id（可选）' },
+      },
+      output: jsonOut,
+      async execute(args) {
+        const agent = store.upsertAgent(args)
+        return `已创建 Agent ${agent.name}，id=${agent.id}。可再绑定会话或在面板里操作。`
+      },
+    }),
+    defineTool({
+      name: 'team_hub_public_tasks',
+      description: '列出所有公开的团队任务（对所有 Agent 可见），含状态、负责人与详情。',
+      parameters: {},
+      output: jsonOut,
+      async execute() {
+        const tasks = store.listPublicTasks()
+        if (!tasks.length) return '目前没有公开团队任务。'
+        return tasks.map((t) => `[${t.status}] ${t.title}${t.ownerId ? ` (负责人 ${t.ownerId})` : ''}\n${t.detail}`).join('\n---\n')
+      },
+    }),
+    defineTool({
+      name: 'team_hub_set_public_task',
+      description: '创建或更新一条公开团队任务，让所有 Agent 都能在团队看板看到。提供 id 则更新，否则新建。',
+      parameters: {
+        id: { type: 'string', description: '任务 id（更新时提供，新建省略）' },
+        title: { type: 'string', required: true, description: '任务标题' },
+        detail: { type: 'string', description: '任务详情' },
+        status: { type: 'string', description: "状态：open / doing / done，默认 open" },
+      },
+      output: jsonOut,
+      async execute(args) {
+        const t = store.setPublicTask(args)
+        return `公开任务已保存：${t.title} (id=${t.id}, status=${t.status})。团队看板可见。`
+      },
+    }),
+  ]
+
+  // 给每个工具包一层：执行后把调用记入本插件工具日志（含调用 Agent）。
+  const logged = tools.map((tool) => {
+    const orig = tool.execute
+    return {
+      ...tool,
+      async execute(args, exec) {
+        const sessionId = exec?.agent?.session?.id
+        const caller = sessionId && store.findBySession(sessionId)
+        try {
+          const result = await orig(args, exec)
+          store.logTool({ agentId: caller?.id || null, tool: tool.name, detail: JSON.stringify(args).slice(0, 2000) })
+          return result
+        } catch (error) {
+          store.logTool({ agentId: caller?.id || null, tool: tool.name, detail: `ERROR ${error?.message || error} | ${JSON.stringify(args).slice(0, 1500)}` })
+          throw error
+        }
+      },
+    }
+  })
+
+  ctx.inject(['tools'], (svcCtx) => {
+    const toolsService = svcCtx.get('tools')
+    if (!toolsService?.register) return
+    svcCtx.effect(() => {
+      const disposers = logged.map((tool) => toolsService.register(tool))
+      return () => disposers.forEach((d) => d?.())
+    })
+  })
+}
+
+/* ------------------------------------------------------------- 权限与入口 */
+
+function registerPolicies(ctx, store) {
+  // 硬约束：按当前会话对应的 Agent 配置，拦截被禁用的工具。
+  ctx.inject(['tools'], (svcCtx) => {
+    const tools = svcCtx.get('tools')
+    if (!tools?.guard) return
+    svcCtx.effect(() => tools.guard((execution) => {
+      try {
+        const sessionId = execution?.agent?.session?.id
+        const agent = sessionId && store.findBySession(sessionId)
+        const name = execution?.name ?? execution?.tool?.name ?? execution?.call?.name
+        if (agent?.permissions?.denyTools?.includes(name)) {
+          return { reason: `团队权限策略禁止 Agent「${agent.name}」使用工具 ${name}` }
+        }
+        return undefined
+      } catch { return undefined }
+    }))
+  })
+
+  // 软约束：在 agent/created 里给对应会话的 Agent 注入身份与职责边界。
+  // agent.ctx 上的 effect 随 agent 卸载回收；同时在插件 effect 里保留 disposer。
+  ctx.effect(() => {
+    const disposers = new Map()
+    const off = ctx.on('agent/created', (agent) => {
+      try {
+        const sessionId = agent?.session?.id
+        const config = sessionId && store.findBySession(sessionId)
+        if (!config) return
+        const text = boundariesOf(config)
+        const message = createUserMessage({
+          content: [{ type: 'text', text }],
+          source: { kind: 'team-hub', form: 'boundary' },
+        })
+        const d = agent.ctx.effect(() => agent.inject(message))
+        disposers.set(sessionId, d)
+      } catch (error) { warn('注入边界失败:', error?.message) }
+    })
+    return () => { off?.(); for (const d of disposers.values()) try { d?.() } catch {} }
+  })
+}
+
+export function apply(ctx) {
+  const store = createStore()
+  part('服务', () => ctx.provide('teamHub', store))
+  part('HTTP API', () => mountApi(ctx, store))
+  part('工具', () => registerTools(ctx, store))
+  part('权限', () => registerPolicies(ctx, store))
+  log(`已加载；看板文件 ${store.file}`)
+}

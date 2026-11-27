@@ -1,0 +1,1121 @@
+/**
+ * @restregular/dsh-team-hub — Client half: canvas-style team board.
+ * 整文件包在 IIFE 里，避免与其它插件的顶层 const/let 共享全局词法作用域。
+ */
+(() => {
+  const MODULE_ID = '@restregular/dsh-team-hub'
+  const loader = window.__ModuleLoader__
+  if (!loader || typeof loader.load !== 'function') return
+  if (loader.factories?.has?.(MODULE_ID)) return
+
+  loader.load({
+    id: MODULE_ID,
+    factory(require) {
+      const React = require('react')
+      const { useState, useEffect, useRef, useCallback, useMemo } = React
+      const h = React.createElement
+      const PANEL_ID = 'team-hub'
+      const NS = 'teamHub'
+      const API = '/team-hub/api'
+      const TAB_KIND = 'team-hub-canvas'
+      const TAB_ID = '@restregular/dsh-team-hub/canvas'
+      let boundWorkspace = null
+      let boundWorkspaceTitle = ''
+      let sidebarRightSvc = null
+
+      /* ------------------------------------------------------------- 数据 */
+      async function api(path, options = {}) {
+        const opts = { ...options }
+        if (opts.body && typeof opts.body !== 'string') {
+          opts.body = JSON.stringify(opts.body)
+          opts.headers = { 'content-type': 'application/json', ...(opts.headers || {}) }
+        }
+        const res = await fetch(API + path, opts)
+        let data
+        try { data = await res.json() } catch { throw new Error(`HTTP ${res.status}`) }
+        if (!data?.ok) throw new Error(data?.error?.message || `HTTP ${res.status}`)
+        return data.value
+      }
+
+      const STATUS_LABEL = {
+        uninstantiated: '还未实例化', idle: '空闲', working: '工作中',
+        done: '已完成', failed: '失败', archived: '已归档',
+      }
+      function statusOf(agent) { return agent?.sessionId ? (agent.status || 'idle') : 'uninstantiated' }
+      function initText(agent) {
+        const p = [`你现在是团队中的「${agent.name}」。`]
+        if (agent.identity) p.push(`身份：${agent.identity}`)
+        if (agent.duties) p.push(`职责边界：${agent.duties}`)
+        const perm = agent.permissions || {}
+        if (perm.denyTools?.length) p.push(`禁止使用的工具：${perm.denyTools.join('、')}（硬约束，由系统强制执行）。`)
+        if (perm.writeFiles?.length) p.push(`允许写入的文件范围：${perm.writeFiles.join('、')}。`)
+        if (perm.readFiles?.length) p.push(`可读文件范围：${perm.readFiles.join('、')}。`)
+        p.push('请确认已了解上述设定，等待团队协作消息。')
+        return p.join('\n')
+      }
+
+      /* -------------------------------------------------------- 事件解析 */
+      function contentText(content) {
+        if (!Array.isArray(content)) return ''
+        return content.filter((b) => b && typeof b.text === 'string').map((b) => b.text).join('')
+      }
+      function cleanUserText(text) {
+        return String(text || '')
+          .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '')
+          .replace(/^\s*以下是(?:本项目|与)[\s\S]*?(?:记忆摘要|相关的记忆)/gm, '')
+          .trim()
+      }
+      function parseEvent(ev) {
+        if (!ev) return null
+        const d = ev.data || {}
+        const seq = typeof ev.seq === 'number' ? ev.seq : Date.now()
+        switch (ev.type) {
+          case 'assistant/message': {
+            const text = contentText(d.message?.content)
+            return text ? { kind: 'assistant', text, seq } : null
+          }
+          case 'user/message': {
+            const text = cleanUserText(contentText(d.content))
+            return text ? { kind: 'user', text, seq } : null
+          }
+          case 'tool/call': return { kind: 'tool', text: `调用工具 ${d.name || ''}`, seq }
+          case 'tool/result': {
+            const text = contentText(d.message?.content) || '工具结果'
+            return { kind: d.error ? 'error' : 'tool', text, seq }
+          }
+          case 'turn/end': {
+            const reason = d.reason && typeof d.reason === 'object' ? (d.reason.kind || d.reason.reason || 'complete') : d.reason
+            return { kind: 'turn', text: `本轮结束${reason ? `（${reason}）` : ''}`, seq }
+          }
+          default: return null
+        }
+      }
+
+      function useAgentFeed(ctx, sessionId) {
+        const [feed, setFeed] = useState([])
+        useEffect(() => {
+          setFeed([])
+          if (!sessionId || !ctx?.sessions?.retain) return
+          let ref, off, disposed = false
+          const read = () => {
+            if (disposed || !ref) return
+            const entries = ref.binding?.eventSource?.getSnapshot()?.entries || []
+            const items = []
+            for (const e of entries) {
+              const parsed = parseEvent(e?.event)
+              if (parsed) items.push(parsed)
+            }
+            setFeed(items.slice(-20))
+          }
+          try {
+            ref = ctx.sessions.retain(sessionId, { source: 'teamHub' })
+            Promise.resolve(ref?.ready).then(() => {
+              if (disposed) { ref?.release?.(); return }
+              read()
+              off = ref.binding?.eventSource?.subscribe(read)
+            }).catch((err) => console.warn('[team-hub] feed ready failed:', err?.message))
+          } catch (err) { console.warn('[team-hub] retain failed:', err?.message) }
+          return () => { disposed = true; off?.(); ref?.release?.() }
+        }, [ctx, sessionId])
+        return feed
+      }
+
+      function useRemoteNotices(ctx) {
+        const [notices, setNotices] = useState({})
+        useEffect(() => {
+          if (!ctx?.remote?.$on) return
+          const push = (kind, payload) => {
+            const sid = payload?.agent?.session?.id
+            if (!sid) return
+            const text = kind === 'approval'
+              ? `审批请求：${payload.toolName || ''}${payload.reason ? ` — ${payload.reason}` : ''}`
+              : `提问：${(payload.questions || []).map((q) => q.question || q.title || '').join(' / ')}`
+            setNotices((m) => ({ ...m, [sid]: [...(m[sid] || []), { kind, text, ts: Date.now() }].slice(-8) }))
+          }
+          try {
+            const offA = ctx.remote.$on('approval/request', (p) => push('approval', p))
+            const offQ = ctx.remote.$on('user-questions/request', (p) => push('question', p))
+            return () => { offA?.(); offQ?.() }
+          } catch (err) { console.warn('[team-hub] remote notices:', err?.message) }
+        }, [ctx])
+        return notices
+      }
+
+      /* ----------------------------------------------------------- 图标 */
+      function HubIcon({ size = 16, active }) {
+        return h('svg', {
+          width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
+          stroke: 'currentColor', 'stroke-width': active ? 2.2 : 1.8,
+          'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': true,
+        },
+          h('rect', { x: 3, y: 3, width: 7, height: 7, rx: 2 }),
+          h('rect', { x: 14, y: 14, width: 7, height: 7, rx: 2 }),
+          h('path', { d: 'M10 6.5h4a3 3 0 0 1 3 3V14' }),
+          h('path', { d: 'M6.5 10v4a3 3 0 0 0 3 3H14' }),
+        )
+      }
+
+      /** 按缩放生成鼠标指针：白底+深色描边在深浅背景都清晰，尺寸随 zoom 变化。 */
+      function makeCursor(scale, grabbing) {
+        const s = Math.max(0.6, Math.min(2.2, scale || 1))
+        const size = Math.round(28 * s)
+        const sw = (1.6 * s).toFixed(2)
+        const path = grabbing
+          ? `M9 12 V7 a2 2 0 0 1 4 0 v4 a2 2 0 0 1 4 0 v1 a2 2 0 0 1 4 0 v5 c0 4-3 7-7 7 h-2 c-3 0-5-2-6-4 l-3-5 a2 2 0 0 1 3-2 l3 3 z`
+          : `M5 2 L5 22 L10 17 L14 25 L18 23 L14 15 L21 15 Z`
+        const raw = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 28 28"><path d="${path}" fill="#ffffff" stroke="#111827" stroke-width="${sw}" stroke-linejoin="round"/></svg>`
+        const hx = Math.round((grabbing ? 12 : 5) * s)
+        const hy = Math.round((grabbing ? 8 : 2) * s)
+        return `url("data:image/svg+xml,${encodeURIComponent(raw)}") ${hx} ${hy}, ${grabbing ? 'grabbing' : 'grab'}`
+      }
+
+      /* ------------------------------------------------------------- 样式 */
+      const CSS = `
+.th-root { position:relative; display:flex; flex-direction:column; width:100%; height:100%; min-height:0; overflow:hidden; background:var(--dsw-alias-bg-base); color:var(--dsw-alias-label-primary); font-family:inherit; user-select:none; -webkit-user-select:none; }
+.th-root button, .th-root input, .th-root textarea { user-select:none; -webkit-user-select:none; }
+.th-root input, .th-root textarea { user-select:text; -webkit-user-select:text; }
+.th-compact .th-bar { padding:8px 10px; gap:6px; }
+.th-compact .th-title, .th-compact .th-sub { font-size:11px; }
+.th-compact .th-ws-chip { max-width:120px; font-size:10px; }
+.th-compact .th-btn { padding:4px 8px; font-size:11px; }
+.th-compact .th-zoom button { width:20px; height:20px; }
+.th-compact .th-zoom span { min-width:38px; font-size:10px; }
+.th-compact .th-activity { display:none; }
+.th-bar { display:flex; align-items:center; gap:10px; padding:10px 16px; border-bottom:1px solid var(--dsw-alias-border-l1); background:var(--dsw-alias-bg-layer-1); flex:0 0 auto; z-index:5; flex-wrap:wrap; }
+.th-title { font-size:15px; font-weight:650; letter-spacing:.2px; display:flex; align-items:center; gap:8px; }
+.th-title svg { color:var(--dsw-alias-brand-primary); }
+.th-sub { font-size:12px; color:var(--dsw-alias-label-secondary); }
+.th-ws-chip { display:inline-flex; align-items:center; gap:5px; padding:3px 9px; border-radius:999px; font-size:11.5px; border:1px solid var(--dsw-alias-border-l2); color:var(--dsw-alias-label-secondary); background:var(--dsw-alias-bg-layer-2); max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.th-ws-chip.bound { color:var(--dsw-alias-brand-primary); border-color:var(--dsw-alias-brand-primary); }
+.th-spacer { flex:1 1 auto; }
+.th-btn { appearance:none; border:1px solid var(--dsw-alias-border-l2); background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-primary); border-radius:8px; padding:6px 12px; font-size:12px; cursor:pointer; transition:background .16s ease, transform .16s ease, border-color .16s ease; }
+.th-btn:hover { background:var(--dsw-alias-interactive-bg-hover); }
+.th-btn:active { transform:scale(.96); }
+.th-btn.primary { background:var(--dsw-alias-button-primary-fill); border-color:transparent; color:var(--dsw-alias-bg-base); }
+.th-btn.danger { color:var(--dsw-alias-state-error-primary); }
+.th-btn:disabled { opacity:.45; cursor:not-allowed; }
+.th-zoom { display:inline-flex; align-items:center; gap:2px; border:1px solid var(--dsw-alias-border-l2); border-radius:8px; overflow:hidden; }
+.th-zoom button { appearance:none; border:0; background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-primary); width:26px; height:26px; font-size:14px; cursor:pointer; transition:background .16s ease; }
+.th-zoom button:hover { background:var(--dsw-alias-interactive-bg-hover); }
+.th-zoom span { min-width:46px; text-align:center; font-size:11px; color:var(--dsw-alias-label-secondary); font-variant-numeric:tabular-nums; }
+.th-canvas { position:relative; flex:1 1 auto; min-height:0; overflow:hidden; background-color:var(--dsw-alias-bg-layer-1); background-image:linear-gradient(to right, var(--dsw-alias-border-l1) 1px, transparent 1px), linear-gradient(to bottom, var(--dsw-alias-border-l1) 1px, transparent 1px); background-size:24px 24px; cursor:var(--th-cursor, grab); }
+.th-canvas *, .th-node, .th-node * { cursor:var(--th-cursor, grab) !important; }
+.th-canvas .th-btn, .th-canvas button { cursor:var(--th-cursor, grab) !important; }
+.th-stage { position:absolute; inset:0; pointer-events:none; }
+.th-world { position:absolute; left:0; top:0; transform-origin:0 0; pointer-events:none; }
+.th-world > * { pointer-events:auto; }
+.th-links { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; overflow:visible; }
+.th-link { stroke:var(--dsw-alias-brand-primary); stroke-width:1.8; opacity:.38; fill:none; }
+.th-packet { fill:var(--dsw-alias-brand-primary); }
+.th-node { position:absolute; width:236px; will-change:transform; transition:transform .18s cubic-bezier(.2,.8,.2,1); }
+.th-node.dragging-node { transition:none; z-index:20; }
+.th-card { position:relative; width:236px; border:1px solid var(--dsw-alias-border-l2); border-radius:14px; background:var(--dsw-alias-bg-layer-1); box-shadow:0 6px 22px rgba(0,0,0,.14); overflow:hidden; transition:box-shadow .18s ease, border-color .18s ease; }
+.th-card:hover { box-shadow:0 10px 32px rgba(0,0,0,.22); border-color:var(--dsw-alias-brand-primary); }
+.th-enter { animation:th-pop .28s ease both; }
+@keyframes th-pop { from { opacity:0; } to { opacity:1; } }
+/* 卡片上方外部的气泡：约两行高，实时内容向上滚屏 */
+.th-bubble-out { position:absolute; left:0; right:0; bottom:100%; margin-bottom:8px; height:46px; border:1px solid var(--dsw-alias-border-l2); border-radius:12px; background:var(--dsw-alias-bg-overlay); box-shadow:0 6px 18px rgba(0,0,0,.16); overflow:hidden; cursor:pointer; transition:border-color .16s ease, opacity .16s ease; }
+.th-bubble-out:hover { border-color:var(--dsw-alias-brand-primary); }
+.th-bubble-out::after { content:''; position:absolute; left:24px; bottom:-6px; width:10px; height:10px; background:var(--dsw-alias-bg-overlay); border-right:1px solid var(--dsw-alias-border-l2); border-bottom:1px solid var(--dsw-alias-border-l2); transform:rotate(45deg); }
+.th-bubble-track { display:flex; flex-direction:column; animation:th-bubble-roll .5s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes th-bubble-roll { from { transform:translateY(100%); opacity:0; } to { transform:translateY(0); opacity:1; } }
+.th-bline { display:flex; align-items:center; gap:6px; height:23px; padding:0 10px; font-size:11px; white-space:nowrap; color:var(--dsw-alias-label-secondary); }
+.th-bline .th-btag { flex:0 0 auto; font-size:9px; padding:1px 5px; border-radius:5px; background:var(--dsw-alias-bg-layer-2); }
+.th-bline.assistant .th-btag { color:var(--dsw-alias-brand-primary); }
+.th-bline.tool .th-btag { color:var(--dsw-alias-state-warn-primary); }
+.th-bline.error .th-btag, .th-bline.approval .th-btag, .th-bline.question .th-btag { color:var(--dsw-alias-state-error-primary); }
+.th-bline .th-btext { overflow:hidden; text-overflow:ellipsis; }
+.th-head { display:flex; align-items:center; gap:9px; padding:11px 12px; cursor:grab; user-select:none; border-bottom:1px solid var(--dsw-alias-border-l1); background:var(--dsw-alias-bg-layer-2); }
+.th-head:active { cursor:grabbing; }
+.th-emoji { font-size:22px; line-height:1; width:28px; text-align:center; }
+.th-name { font-size:13px; font-weight:650; flex:1 1 auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.th-dot { width:8px; height:8px; border-radius:50%; background:var(--dsw-alias-state-idle-primary); transition:background .3s ease, box-shadow .3s ease; }
+.th-dot.uninstantiated { background:transparent; border:1px dashed var(--dsw-alias-state-idle-primary); opacity:.7; }
+.th-dot.working { background:var(--dsw-alias-state-warn-primary); box-shadow:0 0 0 4px color-mix(in srgb, var(--dsw-alias-state-warn-primary) 18%, transparent); animation:th-pulse 1.4s ease-in-out infinite; }
+.th-dot.done { background:var(--dsw-alias-state-success-primary); }
+.th-dot.failed, .th-dot.archived { background:var(--dsw-alias-state-error-primary); }
+@keyframes th-pulse { 0%,100%{opacity:1} 50%{opacity:.45} }
+.th-body { padding:10px 12px; font-size:11.5px; color:var(--dsw-alias-label-secondary); line-height:1.55; }
+.th-role { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; min-height:34px; }
+.th-last { margin-top:8px; padding-top:8px; border-top:1px dashed var(--dsw-alias-border-l1); color:var(--dsw-alias-label-primary); max-height:54px; overflow:hidden; }
+.th-foot { display:flex; gap:6px; padding:9px 12px; border-top:1px solid var(--dsw-alias-border-l1); }
+.th-foot .th-btn { flex:1 1 auto; padding:5px 6px; font-size:11px; text-align:center; }
+.th-toast { position:absolute; left:50%; bottom:22px; transform:translateX(-50%) translateY(12px); background:var(--dsw-alias-bg-overlay); border:1px solid var(--dsw-alias-border-l2); color:var(--dsw-alias-label-primary); padding:9px 16px; border-radius:10px; font-size:12px; opacity:0; pointer-events:none; transition:opacity .24s ease, transform .24s ease; z-index:50; box-shadow:0 8px 28px rgba(0,0,0,.2); }
+.th-toast.show { opacity:1; transform:translateX(-50%) translateY(0); }
+.th-overlay { position:fixed; inset:0; background:rgba(0,0,0,.42); display:flex; align-items:center; justify-content:center; z-index:100; animation:th-fade .18s ease both; }
+@keyframes th-fade { from{opacity:0} to{opacity:1} }
+.th-modal { width:460px; max-width:92vw; max-height:86vh; overflow:auto; background:var(--dsw-alias-bg-layer-1); border:1px solid var(--dsw-alias-border-l2); border-radius:16px; padding:20px; box-shadow:0 24px 70px rgba(0,0,0,.4); animation:th-rise .24s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes th-rise { from{opacity:0; transform:translateY(18px) scale(.97)} to{opacity:1; transform:none} }
+.th-modal h3 { margin:0 0 14px; font-size:16px; }
+.th-field { display:flex; flex-direction:column; gap:5px; margin-bottom:12px; flex:1 1 auto; min-width:0; }
+.th-field label { font-size:11px; color:var(--dsw-alias-label-secondary); }
+.th-form { width:480px; padding:0; }
+.th-form-head { display:flex; align-items:center; gap:10px; padding:16px 18px 12px; border-bottom:1px solid var(--dsw-alias-border-l1); }
+.th-form-head h3 { margin:0; flex:1 1 auto; }
+.th-form-emoji { font-size:24px; }
+.th-x { appearance:none; border:0; background:transparent; color:var(--dsw-alias-label-secondary); font-size:22px; line-height:1; cursor:pointer; padding:0 4px; }
+.th-x:hover { color:var(--dsw-alias-label-primary); }
+.th-form-row { display:flex; gap:12px; padding:14px 18px 0; }
+.th-tabs { display:flex; gap:4px; padding:0 18px; border-bottom:1px solid var(--dsw-alias-border-l1); }
+.th-tab { appearance:none; border:0; border-bottom:2px solid transparent; background:transparent; color:var(--dsw-alias-label-secondary); padding:8px 14px; font-size:12px; cursor:pointer; transition:color .16s ease, border-color .16s ease; }
+.th-tab.on { color:var(--dsw-alias-brand-primary); border-color:var(--dsw-alias-brand-primary); font-weight:600; }
+.th-form-body { padding:14px 18px 4px; max-height:52vh; overflow:auto; }
+.th-textarea.th-sm { min-height:58px; }
+.th-textarea.th-xs { min-height:44px; }
+.th-form .th-modal-foot { padding:0 18px 16px; }
+.th-bind { background:var(--dsw-alias-bg-layer-2); border:1px solid var(--dsw-alias-border-l1); border-radius:8px; padding:8px 10px; font-size:11.5px; color:var(--dsw-alias-label-secondary); margin-bottom:14px; }
+.th-input, .th-textarea { width:100%; box-sizing:border-box; background:var(--dsw-alias-bg-base); color:var(--dsw-alias-label-primary); border:1px solid var(--dsw-alias-border-l2); border-radius:8px; padding:8px 10px; font-size:12.5px; font-family:inherit; transition:border-color .16s ease; }
+.th-input:focus, .th-textarea:focus { outline:none; border-color:var(--dsw-alias-brand-primary); }
+.th-textarea { min-height:72px; resize:vertical; }
+.th-modal-foot { display:flex; justify-content:flex-end; gap:8px; margin-top:8px; }
+.th-composer { display:flex; align-items:flex-end; gap:8px; padding:12px 18px; border-top:1px solid var(--dsw-alias-border-l1); background:var(--dsw-alias-bg-layer-1); }
+.th-composer .th-cinput { flex:1 1 auto; resize:none; min-height:42px; max-height:130px; border-radius:18px; padding:10px 14px; background:var(--dsw-alias-bg-layer-2); border:1px solid var(--dsw-alias-border-l2); color:var(--dsw-alias-label-primary); font-size:12.5px; font-family:inherit; outline:none; transition:border-color .16s ease; }
+.th-composer .th-cinput:focus { border-color:var(--dsw-alias-brand-primary); }
+.th-composer .th-send { width:38px; height:38px; border-radius:50%; border:0; background:var(--dsw-alias-button-primary-fill); color:var(--dsw-alias-bg-base); cursor:pointer; font-size:15px; flex:0 0 auto; transition:transform .16s ease, opacity .16s ease; }
+.th-composer .th-send:hover { transform:scale(1.06); }
+.th-composer .th-send:disabled { opacity:.4; cursor:not-allowed; }
+.th-activity { position:absolute; right:14px; top:14px; width:260px; max-height:calc(100% - 28px); overflow:auto; background:var(--dsw-alias-bg-layer-1); border:1px solid var(--dsw-alias-border-l1); border-radius:12px; padding:10px 12px; font-size:11px; z-index:4; box-shadow:0 6px 20px rgba(0,0,0,.12); }
+.th-log { padding:6px 0; border-bottom:1px dashed var(--dsw-alias-border-l1); color:var(--dsw-alias-label-secondary); animation:th-slide .3s ease both; }
+@keyframes th-slide { from{opacity:0; transform:translateX(10px)} to{opacity:1; transform:none} }
+.th-log b { color:var(--dsw-alias-label-primary); font-weight:600; }
+.th-empty { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; color:var(--dsw-alias-label-secondary); font-size:13px; }
+/* 团队看板浮窗 */
+.th-board-panel { position:absolute; right:14px; top:56px; width:380px; max-height:calc(100% - 70px); overflow:auto; background:var(--dsw-alias-bg-overlay); border:1px solid var(--dsw-alias-border-l2); border-radius:14px; box-shadow:0 12px 40px rgba(0,0,0,.3); z-index:60; animation:th-rise .2s ease both; padding:14px 16px; }
+.th-board-head { display:flex; align-items:center; margin-bottom:10px; }
+.th-board-head h3 { margin:0; flex:1 1 auto; font-size:14px; }
+.th-board-section { margin-top:12px; border-top:1px solid var(--dsw-alias-border-l1); padding-top:10px; }
+.th-board-sub { font-size:11px; color:var(--dsw-alias-label-secondary); margin-bottom:8px; font-weight:600; }
+.th-task-add { display:flex; gap:6px; margin-bottom:8px; }
+.th-task-add .th-input { flex:1 1 auto; min-width:0; padding:5px 8px; font-size:11px; }
+.th-task-add .th-btn { flex:0 0 auto; padding:4px 10px; }
+.th-task-list { display:flex; flex-direction:column; gap:6px; max-height:220px; overflow:auto; }
+.th-task-item { display:flex; align-items:flex-start; gap:8px; padding:7px 8px; border:1px solid var(--dsw-alias-border-l1); border-radius:8px; background:var(--dsw-alias-bg-layer-1); }
+.th-task-status { flex:0 0 auto; appearance:none; border:0; border-radius:6px; font-size:10px; padding:2px 7px; cursor:pointer; background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-secondary); }
+.th-task-status.doing { color:var(--dsw-alias-state-warn-primary); }
+.th-task-status.done { color:var(--dsw-alias-state-success-primary); }
+.th-task-body { flex:1 1 auto; min-width:0; }
+.th-task-title { font-size:12px; color:var(--dsw-alias-label-primary); }
+.th-task-detail { font-size:10.5px; color:var(--dsw-alias-label-secondary); margin-top:2px; word-break:break-word; }
+.th-muted { font-size:11px; color:var(--dsw-alias-label-secondary); text-align:center; padding:12px; }
+.th-log-agents { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+.th-log-agents .th-btn { padding:4px 9px; font-size:11px; }
+.th-logs { width:640px; padding:0; }
+.th-log-list { padding:12px 18px 18px; max-height:60vh; overflow:auto; }
+.th-log-item { padding:8px 10px; border:1px solid var(--dsw-alias-border-l1); border-radius:8px; margin-bottom:7px; background:var(--dsw-alias-bg-layer-1); animation:th-slide .25s ease both; }
+.th-log-meta { display:flex; align-items:center; gap:10px; font-size:10.5px; }
+.th-log-tool { color:var(--dsw-alias-brand-primary); font-weight:600; }
+.th-log-agent { color:var(--dsw-alias-label-secondary); }
+.th-log-time { margin-left:auto; color:var(--dsw-alias-label-secondary); }
+.th-log-detail { margin-top:5px; font-size:11px; color:var(--dsw-alias-label-secondary); word-break:break-all; font-family:var(--dsw-font-mono, monospace); }
+/* 右侧栏里的紧凑画布 */
+.th-side { display:flex; flex-direction:column; height:100%; min-height:0; font-family:inherit; color:var(--dsw-alias-label-primary); background:var(--dsw-alias-bg-base); }
+.th-side-bar { display:flex; align-items:center; gap:8px; padding:10px 12px; border-bottom:1px solid var(--dsw-alias-border-l1); font-size:12px; flex:0 0 auto; }
+.th-side-list { flex:1 1 auto; min-height:0; overflow:auto; padding:10px 12px; display:flex; flex-direction:column; gap:8px; }
+.th-side-card { border:1px solid var(--dsw-alias-border-l2); border-radius:10px; padding:9px 10px; background:var(--dsw-alias-bg-layer-1); cursor:pointer; transition:border-color .16s ease; }
+.th-side-card:hover { border-color:var(--dsw-alias-brand-primary); }
+.th-side-row { display:flex; align-items:center; gap:8px; }
+.th-side-row .th-name { font-size:12px; }
+.th-side-msg { margin-top:6px; font-size:10.5px; color:var(--dsw-alias-label-secondary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      `
+
+      function useStyles() {
+        useEffect(() => {
+          if (document.querySelector('[data-team-hub-style]')) return
+          const el = document.createElement('style')
+          el.setAttribute('data-team-hub-style', MODULE_ID)
+          el.textContent = CSS
+          document.head.appendChild(el)
+          return () => el.remove()
+        }, [])
+      }
+
+      /* ----------------------------------------------------------- 组件 */
+      const BUBBLE_KIND = {
+        assistant: '回复', user: '用户', tool: '工具', error: '错误',
+        turn: '完成', approval: '审批', question: '提问',
+      }
+      const CARD_W = 236
+      const CARD_H = 168
+
+      /** 两卡片最近边中点连线：按中心差选主轴，取对应边的中点。 */
+      function edgePoints(a, b) {
+        const ac = { x: a.x + CARD_W / 2, y: a.y + CARD_H / 2 }
+        const bc = { x: b.x + CARD_W / 2, y: b.y + CARD_H / 2 }
+        const dx = bc.x - ac.x, dy = bc.y - ac.y
+        if (Math.abs(dx) >= Math.abs(dy)) {
+          return dx >= 0
+            ? { x1: a.x + CARD_W, y1: ac.y, x2: b.x, y2: bc.y }
+            : { x1: a.x, y1: ac.y, x2: b.x + CARD_W, y2: bc.y }
+        }
+        return dy >= 0
+          ? { x1: ac.x, y1: a.y + CARD_H, x2: bc.x, y2: b.y }
+          : { x1: ac.x, y1: a.y, x2: bc.x, y2: b.y + CARD_H }
+      }
+
+      function BubbleOut({ items, status, onClick }) {
+        const tail = items.slice(-2)
+        return h('div', { className: 'th-bubble-out', title: '点击查看原生会话', onClick },
+          h('div', { className: 'th-bubble-track', key: tail.map((i) => i.kind + i.seq).join('-') },
+            tail.length
+              ? tail.map((it, i) => h('div', { className: `th-bline ${it.kind}`, key: i },
+                  h('span', { className: 'th-btag' }, BUBBLE_KIND[it.kind] || it.kind),
+                  h('span', { className: 'th-btext' }, it.text.slice(0, 46)),
+                ))
+              : h('div', { className: 'th-bline' },
+                  h('span', { className: 'th-btag' }, STATUS_LABEL[status] || status),
+                  h('span', { className: 'th-btext' }, status === 'working' ? '正在工作…' : '暂无实时内容'),
+                ),
+          ),
+        )
+      }
+
+      function AgentCard({ agent, feed, notices, onDragStart, onMessage, onOpen, onEdit, onRemove, onStatus, onInstantiate, onRefresh, onLogs }) {
+        const status = statusOf(agent)
+        const sid = agent.sessionId
+        const extra = sid ? (notices[sid] || []) : []
+        const all = [...feed, ...extra.map((n) => ({ kind: n.kind, text: n.text, seq: n.ts }))]
+        return h('div', {
+          className: 'th-node th-enter',
+          style: { transform: `translate(${agent.x}px, ${agent.y}px)` },
+          'data-agent': agent.id,
+        },
+          sid ? h(BubbleOut, { items: all, status, onClick: () => onOpen(agent) })
+            : h('div', { className: 'th-bubble-out', style: { opacity: .65 }, title: '实例化后显示实时内容' },
+                h('div', { className: 'th-bline' },
+                  h('span', { className: 'th-btag' }, '未实例化'),
+                  h('span', { className: 'th-btext' }, '点击「实例化」创建会话'),
+                ),
+              ),
+          h('div', { className: 'th-card' },
+            h('div', { className: 'th-head', onPointerDown: (e) => onDragStart(e, agent) },
+              h('span', { className: 'th-emoji' }, agent.icon || '🤖'),
+              h('span', { className: 'th-name', title: agent.name }, agent.name),
+              h('span', { className: `th-dot ${status}`, title: STATUS_LABEL[status] || status }),
+            ),
+            h('div', { className: 'th-body' },
+              h('div', { className: 'th-role' }, agent.duties || agent.identity || '暂无职责说明'),
+              agent.lastMessage ? h('div', { className: 'th-last', title: agent.lastMessage }, agent.lastMessage) : null,
+            ),
+            !sid
+              ? h('div', { className: 'th-foot' },
+                  h('button', { className: 'th-btn primary', onClick: () => onInstantiate(agent) }, '实例化'),
+                  h('button', { className: 'th-btn', onClick: () => onEdit(agent) }, '编辑'),
+                  h('button', { className: 'th-btn danger', onClick: () => onRemove(agent) }, '移除'),
+                )
+              : h('div', null,
+                  h('div', { className: 'th-foot' },
+                    h('button', { className: 'th-btn primary', onClick: () => onMessage(agent) }, '发消息'),
+                    h('button', { className: 'th-btn', onClick: () => onOpen(agent) }, '打开会话'),
+                    h('button', { className: 'th-btn', onClick: () => onLogs(agent) }, '工具日志'),
+                  ),
+                  h('div', { className: 'th-foot' },
+                    h('button', { className: 'th-btn', onClick: () => onRefresh(agent) }, '刷新实例'),
+                    h('button', { className: 'th-btn', onClick: () => onEdit(agent) }, '编辑'),
+                    h('button', { className: 'th-btn danger', onClick: () => onRemove(agent) }, '移除'),
+                  ),
+                ),
+          ),
+        )
+      }
+
+      function AgentForm({ agent, t, workspaceTitle, onClose, onSave }) {
+        const [form, setForm] = useState(agent || { icon: '🤖', name: '', identity: '', duties: '', permissions: { denyTools: '', writeFiles: '', readFiles: '' } })
+        const [tab, setTab] = useState('basic')
+        const set = (k, v) => setForm((f) => ({ ...f, [k]: v }))
+        const setPerm = (k, v) => setForm((f) => ({ ...f, permissions: { ...f.permissions, [k]: v } }))
+        const split = (v) => String(v || '').split(/[,，\n]/).map((s) => s.trim()).filter(Boolean)
+        const field = (label, control) => h('div', { className: 'th-field' }, h('label', null, label), control)
+        return h('div', { className: 'th-overlay', onPointerDown: (e) => { if (e.target === e.currentTarget) onClose() } },
+          h('div', { className: 'th-modal th-form' },
+            h('div', { className: 'th-form-head' },
+              h('span', { className: 'th-form-emoji' }, form.icon || '🤖'),
+              h('h3', null, agent ? t('editAgent') : t('newAgent')),
+              h('button', { className: 'th-x', onClick: onClose, title: t('cancel') }, '×'),
+            ),
+            h('div', { className: 'th-form-row' },
+              field(t('icon'), h('input', { className: 'th-input', value: form.icon, onChange: (e) => set('icon', e.target.value), style: { maxWidth: 72 } })),
+              field(t('name'), h('input', { className: 'th-input', value: form.name, onChange: (e) => set('name', e.target.value), placeholder: '例如：研究员' })),
+            ),
+            h('div', { className: 'th-tabs' },
+              h('button', { className: `th-tab ${tab === 'basic' ? 'on' : ''}`, onClick: () => setTab('basic') }, t('basicTab')),
+              h('button', { className: `th-tab ${tab === 'adv' ? 'on' : ''}`, onClick: () => setTab('adv') }, t('advTab')),
+            ),
+            h('div', { className: 'th-form-body' },
+              tab === 'basic'
+                ? h('div', null,
+                    field(t('identity'), h('textarea', { className: 'th-textarea th-sm', value: form.identity, onChange: (e) => set('identity', e.target.value), placeholder: t('identity') })),
+                    field(t('duties'), h('textarea', { className: 'th-textarea th-sm', value: form.duties, onChange: (e) => set('duties', e.target.value), placeholder: t('duties') })),
+                  )
+                : h('div', null,
+                    !agent && h('div', { className: 'th-bind' }, '🔗 ', t('newAgentHint'), '：', workspaceTitle || t('noWorkspace')),
+                    field(t('savePrompt'), h('textarea', { className: 'th-textarea th-sm', value: form.savePrompt || '', onChange: (e) => set('savePrompt', e.target.value), placeholder: t('defaultSavePrompt') })),
+                    field(t('restorePrompt'), h('textarea', { className: 'th-textarea th-sm', value: form.restorePrompt || '', onChange: (e) => set('restorePrompt', e.target.value), placeholder: t('defaultRestorePrompt') })),
+                    field(t('denyTools'), h('textarea', { className: 'th-textarea th-xs', value: form.permissions.denyTools || '', onChange: (e) => setPerm('denyTools', e.target.value), placeholder: '每行一个工具名，如 bash / pwsh（硬约束）' })),
+                    h('div', { className: 'th-form-row' },
+                      field(t('writeFiles'), h('textarea', { className: 'th-textarea th-xs', value: form.permissions.writeFiles || '', onChange: (e) => setPerm('writeFiles', e.target.value), placeholder: '每行一个可写路径（提示约束）' })),
+                      field(t('readFiles'), h('textarea', { className: 'th-textarea th-xs', value: form.permissions.readFiles || '', onChange: (e) => setPerm('readFiles', e.target.value), placeholder: '每行一个可读路径（提示约束）' })),
+                    ),
+                  ),
+            ),
+            h('div', { className: 'th-modal-foot' },
+              h('button', { className: 'th-btn', onClick: onClose }, t('cancel')),
+              h('button', {
+                className: 'th-btn primary', disabled: !form.name?.trim(),
+                onClick: () => onSave({
+                  ...form,
+                  permissions: {
+                    denyTools: split(form.permissions.denyTools),
+                    writeFiles: split(form.permissions.writeFiles),
+                    readFiles: split(form.permissions.readFiles),
+                  },
+                }),
+              }, t('save')),
+            ),
+          ),
+        )
+      }
+
+      /** 发消息弹窗：单个入口（派任务/消息合并），宿主原版 composer 无公开复用 API，做等价输入框。 */
+      function Composer({ agent, t, onClose, onSend }) {
+        const [text, setText] = useState('')
+        return h('div', { className: 'th-overlay', onPointerDown: (e) => { if (e.target === e.currentTarget) onClose() } },
+          h('div', { className: 'th-modal' },
+            h('h3', null, `${t('sendMessage')} · ${agent.name}`),
+            h('div', { className: 'th-composer', style: { border: 0, padding: 0 } },
+              h('textarea', {
+                className: 'th-cinput', autoFocus: true, value: text,
+                onChange: (e) => setText(e.target.value),
+                onKeyDown: (e) => { if (e.key === 'Enter' && !e.shiftKey && text.trim()) { e.preventDefault(); onSend(text.trim()) } },
+                placeholder: '写一条消息或任务…',
+              }),
+              h('button', { className: 'th-send', disabled: !text.trim(), onClick: () => onSend(text.trim()) }, '➤'),
+            ),
+            h('div', { className: 'th-modal-foot' }, h('button', { className: 'th-btn', onClick: onClose }, t('cancel'))),
+          ),
+        )
+      }
+
+      /** 刷新实例弹窗：设置保存/恢复进度提示词，把 Agent 换绑到新会话。 */
+      function RefreshModal({ agent, t, busy, onClose, onRun }) {
+        const [saveText, setSaveText] = useState(agent.savePrompt || t('defaultSavePrompt'))
+        const [restoreText, setRestoreText] = useState(agent.restorePrompt || t('defaultRestorePrompt'))
+        return h('div', { className: 'th-overlay', onPointerDown: (e) => { if (e.target === e.currentTarget && !busy) onClose() } },
+          h('div', { className: 'th-modal' },
+            h('h3', null, `${t('refreshInstance')} · ${agent.name}`),
+            h('div', { className: 'th-bind' }, t('refreshHint')),
+            h('div', { className: 'th-field' },
+              h('label', null, t('savePrompt')),
+              h('textarea', { className: 'th-textarea', value: saveText, onChange: (e) => setSaveText(e.target.value), disabled: busy }),
+            ),
+            h('div', { className: 'th-field' },
+              h('label', null, t('restorePrompt')),
+              h('textarea', { className: 'th-textarea', value: restoreText, onChange: (e) => setRestoreText(e.target.value), disabled: busy }),
+            ),
+            h('div', { className: 'th-modal-foot' },
+              h('button', { className: 'th-btn', onClick: onClose, disabled: busy }, t('cancel')),
+              h('button', {
+                className: 'th-btn primary', disabled: busy,
+                onClick: () => onRun({ saveText, restoreText }),
+              }, busy ? t('refreshing') : t('startRefresh')),
+            ),
+          ),
+        )
+      }
+
+      /** 工具调用日志查看器：可看全部 Agent 或某个 Agent 的日志。 */
+      function ToolLogPanel({ t, agent, onClose }) {
+        const [logs, setLogs] = useState([])
+        useEffect(() => {
+          let alive = true
+          const load = async () => {
+            try {
+              const q = agent ? `?agentId=${encodeURIComponent(agent.id)}` : ''
+              const d = await api('/tool-logs' + q)
+              if (alive) setLogs((d || []).slice().reverse())
+            } catch {}
+          }
+          load()
+          const id = setInterval(load, 4000)
+          return () => { alive = false; clearInterval(id) }
+        }, [agent])
+        return h('div', { className: 'th-overlay', onPointerDown: (e) => { if (e.target === e.currentTarget) onClose() } },
+          h('div', { className: 'th-modal th-logs' },
+            h('div', { className: 'th-form-head' },
+              h('h3', null, `${t('toolLogs')}${agent ? ` · ${agent.name}` : ''}`),
+              h('button', { className: 'th-x', onClick: onClose }, '×'),
+            ),
+            h('div', { className: 'th-log-list' },
+              logs.length === 0
+                ? h('div', { style: { padding: 30, textAlign: 'center', color: 'var(--dsw-alias-label-secondary)', fontSize: 12 } }, t('noLogs'))
+                : logs.map((l) => {
+                    const a = agent || null
+                    return h('div', { className: 'th-log-item', key: l.id },
+                      h('div', { className: 'th-log-meta' },
+                        h('span', { className: 'th-log-tool' }, l.tool),
+                        a ? null : h('span', { className: 'th-log-agent' }, (l.agentId || '—').slice(0, 8)),
+                        h('span', { className: 'th-log-time' }, new Date(l.at).toLocaleTimeString()),
+                      ),
+                      h('div', { className: 'th-log-detail' }, l.detail || '—'),
+                    )
+                  }),
+            ),
+          ),
+        )
+      }
+
+      /** 团队看板浮窗：公开团队任务 + 全部工具日志入口。 */
+      function TeamBoardPanel({ t, agents, onClose, onLogs, refreshKey }) {
+        const [tasks, setTasks] = useState([])
+        const [title, setTitle] = useState('')
+        const [detail, setDetail] = useState('')
+        const load = useCallback(async () => {
+          try { setTasks((await api('/public-tasks')) || []) } catch {}
+        }, [])
+        useEffect(() => { load(); const id = setInterval(load, 5000); return () => clearInterval(id) }, [load])
+        useEffect(() => { load() }, [refreshKey, load])
+        const add = async () => {
+          if (!title.trim()) return
+          try { await api('/public-task', { method: 'POST', body: { title: title.trim(), detail: detail.trim() } }); setTitle(''); setDetail(''); load() } catch {}
+        }
+        const cycle = async (task) => {
+          const next = task.status === 'open' ? 'doing' : task.status === 'doing' ? 'done' : 'open'
+          try { await api('/public-task', { method: 'POST', body: { ...task, status: next } }); load() } catch {}
+        }
+        const del = async (task) => {
+          try { await api('/public-task?id=' + encodeURIComponent(task.id), { method: 'DELETE' }); load() } catch {}
+        }
+        return h('div', { className: 'th-board-panel' },
+          h('div', { className: 'th-board-head' },
+            h('h3', null, t('teamBoard')),
+            h('button', { className: 'th-x', onClick: onClose }, '×'),
+          ),
+          h('div', { className: 'th-board-section' },
+            h('div', { className: 'th-board-sub' }, t('publicTasks')),
+            h('div', { className: 'th-task-add' },
+              h('input', { className: 'th-input', value: title, onChange: (e) => setTitle(e.target.value), placeholder: t('taskTitle') }),
+              h('input', { className: 'th-input', value: detail, onChange: (e) => setDetail(e.target.value), placeholder: t('taskDetail') }),
+              h('button', { className: 'th-btn primary', onClick: add, disabled: !title.trim() }, '+'),
+            ),
+            h('div', { className: 'th-task-list' },
+              tasks.length === 0
+                ? h('div', { className: 'th-muted' }, t('noTasks'))
+                : tasks.map((task) => h('div', { className: 'th-task-item', key: task.id },
+                    h('button', { className: `th-task-status ${task.status}`, onClick: () => cycle(task), title: t('cycleStatus') }, task.status),
+                    h('div', { className: 'th-task-body' },
+                      h('div', { className: 'th-task-title' }, task.title),
+                      task.detail ? h('div', { className: 'th-task-detail' }, task.detail) : null,
+                    ),
+                    h('button', { className: 'th-x', onClick: () => del(task) }, '×'),
+                  )),
+            ),
+          ),
+          h('div', { className: 'th-board-section' },
+            h('div', { className: 'th-board-sub' }, t('toolLogs')),
+            h('button', { className: 'th-btn', style: { width: '100%' }, onClick: () => onLogs(null) }, `${t('allAgents')} →`),
+            h('div', { className: 'th-log-agents' },
+              agents.map((a) => h('button', { className: 'th-btn', key: a.id, onClick: () => onLogs(a) }, `${a.icon || '🤖'} ${a.name}`)),
+            ),
+          ),
+        )
+      }
+
+      /** 右侧栏紧凑画布：与中央画布共享同一份看板数据，点击卡片打开对应原生会话。 */
+      /** 右侧栏里渲染的是同一个完整画布（拖拽/缩放/气泡/连线俱全），不是列表。 */
+      function SidebarCanvas(props) {
+        return h(TeamHubPage, { ...props, compact: true })
+      }
+
+      /* --------------------------------------------------------- 主面板 */
+      function pickRecentWorkspace(items, sessionsById) {
+        let selected, selectedTime = Number.NEGATIVE_INFINITY
+        for (const ws of items || []) {
+          let latest = Number.NEGATIVE_INFINITY
+          for (const id of ws.sessionIds || []) {
+            const s = sessionsById?.[id]
+            if (s && typeof s.updatedAt === 'number') latest = Math.max(latest, s.updatedAt)
+          }
+          if (latest === Number.NEGATIVE_INFINITY) latest = Date.parse(ws.createdAt) || 0
+          if (!selected || latest > selectedTime) { selected = ws; selectedTime = latest }
+        }
+        return selected
+      }
+
+      function AgentNode({ agent, ctx, notices, ...handlers }) {
+        const feed = useAgentFeed(ctx, agent.sessionId)
+        return h(AgentCard, { agent, feed, notices, ...handlers })
+      }
+
+      function TeamHubPage(props) {
+        useStyles()
+        const ctx = props.ctx
+        const t = props.t || ((k) => k)
+        const openSession = props.openSession
+        const useWorkspaces = props.useWorkspaces
+        const useSessions = props.useSessions
+        const recentWs = useWorkspaces ? useWorkspaces((s) => pickRecentWorkspace(s.items, null)) : null
+        const sessionByIds = useSessions ? useSessions((s) => s.byId) : null
+        const workspace = boundWorkspace
+          ? (useWorkspaces ? useWorkspaces((s) => s.items.find((w) => w.workspaceId === boundWorkspace)) : null) || { workspaceId: boundWorkspace, title: boundWorkspaceTitle }
+          : (recentWs && sessionByIds ? pickRecentWorkspace([recentWs], sessionByIds) : recentWs)
+        const workspaceId = workspace?.workspaceId
+        const workspaceTitle = workspace?.title
+        const notices = useRemoteNotices(ctx)
+
+        const [board, setBoard] = useState(null)
+        const [removedAgents, setRemovedAgents] = useState([])
+        const [archivedIds, setArchivedIds] = useState([])
+        const [archiveReady, setArchiveReady] = useState(false)
+        const [error, setError] = useState('')
+        const [toast, setToast] = useState('')
+        const [form, setForm] = useState(null)
+        const [composer, setComposer] = useState(null)
+        const [refreshing, setRefreshing] = useState(null)
+        const [refreshBusy, setRefreshBusy] = useState(false)
+        const [boardOpen, setBoardOpen] = useState(false)
+        const [logAgent, setLogAgent] = useState(undefined) // undefined=不显示, null=全部, 对象=某 Agent
+        const [boardKey, setBoardKey] = useState(0)
+        const [activity, setActivity] = useState([])
+        const [pulses, setPulses] = useState([])
+        const [zoom, setZoom] = useState(props.compact ? 0.6 : 1)
+        const [pan, setPan] = useState({ x: 60, y: 60 })
+        const [panning, setPanning] = useState(false)
+        const dragRef = useRef(null)
+        const worldRef = useRef(null)
+        const canvasRef = useRef(null)
+        const zoomRef = useRef(zoom)
+        const panRef = useRef(pan)
+        useEffect(() => { zoomRef.current = zoom }, [zoom])
+        useEffect(() => { panRef.current = pan }, [pan])
+
+        const refresh = useCallback(async () => {
+          try {
+            const q = workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : ''
+            setBoard(await api('/state' + q)); setError('')
+          } catch (e) { setError(e.message) }
+        }, [workspaceId])
+        const refreshRemoved = useCallback(async () => {
+          try { setRemovedAgents(workspaceId ? await api('/removed?workspaceId=' + encodeURIComponent(workspaceId)) : []) } catch {}
+        }, [workspaceId])
+        useEffect(() => { refresh(); refreshRemoved() }, [refresh, refreshRemoved])
+        useEffect(() => { if (workspaceId) { refresh(); refreshRemoved() } }, [workspaceId, refresh, refreshRemoved])
+
+        useEffect(() => {
+          const src = ctx?.workspaces?.list
+          if (!src) return
+          const read = () => {
+            const snap = src.getSnapshot()
+            if (snap?.phase === 'ready') { setArchivedIds(snap.archivedSessionIds || []); setArchiveReady(true) }
+          }
+          read()
+          const off = src.subscribe(read)
+          return () => off?.()
+        }, [ctx])
+        useEffect(() => {
+          if (!archiveReady) return
+          for (const a of removedAgents) {
+            if (a.sessionId && !archivedIds.includes(a.sessionId)) {
+              api('/restore', { method: 'POST', body: { id: a.id } })
+                .then(() => { notify(`会话已恢复，Agent「${a.name}」已回到画布`); refresh(); refreshRemoved() })
+                .catch(() => {})
+            }
+          }
+        }, [archivedIds, archiveReady, removedAgents])
+
+        const setZoomClamped = useCallback((next) => setZoom(Math.min(2, Math.max(0.4, Math.round(next * 10) / 10))), [])
+        // Ctrl+滚轮：以鼠标位置为锚点缩放（无限画布，不受固定边界限制）。
+        useEffect(() => {
+          const el = canvasRef.current
+          if (!el) return
+          const onWheel = (ev) => {
+            ev.preventDefault()
+            const rect = el.getBoundingClientRect()
+            const mx = ev.clientX - rect.left, my = ev.clientY - rect.top
+            if (ev.ctrlKey || ev.metaKey) {
+              const old = zoomRef.current
+              const next = Math.min(2, Math.max(0.4, Math.round((old + (ev.deltaY < 0 ? 0.1 : -0.1)) * 10) / 10))
+              if (next === old) return
+              const p = panRef.current
+              // 保持鼠标下的世界坐标不变：world = (mouse - pan)/zoom
+              const wx = (mx - p.x) / old, wy = (my - p.y) / old
+              setPan({ x: mx - wx * next, y: my - wy * next })
+              setZoom(next)
+            } else {
+              // 普通滚轮也可平移画布
+              setPan((cur) => ({ x: cur.x - ev.deltaX, y: cur.y - ev.deltaY }))
+            }
+          }
+          el.addEventListener('wheel', onWheel, { passive: false })
+          return () => el.removeEventListener('wheel', onWheel)
+        }, [])
+
+        // 拖拽空白处平移画布（改 pan transform）；点在卡片上不触发。
+        useEffect(() => {
+          const el = canvasRef.current
+          if (!el) return
+          let drag = null
+          const down = (ev) => {
+            if (ev.button !== 0) return
+            if (ev.target.closest('.th-node')) return // 卡片拖拽交给 onDragStart
+            drag = { x: ev.clientX, y: ev.clientY, pan: { ...panRef.current } }
+            el.classList.add('th-panning')
+            setPanning(true)
+          }
+          const move = (ev) => {
+            if (!drag) return
+            const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y
+            setPan({ x: drag.pan.x + dx, y: drag.pan.y + dy })
+          }
+          const up = () => { drag = null; el.classList.remove('th-panning'); setPanning(false) }
+          el.addEventListener('pointerdown', down)
+          window.addEventListener('pointermove', move)
+          window.addEventListener('pointerup', up)
+          return () => {
+            el.removeEventListener('pointerdown', down)
+            window.removeEventListener('pointermove', move)
+            window.removeEventListener('pointerup', up)
+          }
+        }, [])
+
+        // 鼠标指针始终自定义，尺寸随 zoom 变化；用 CSS 变量覆盖整个画布子树。
+        useEffect(() => {
+          const el = canvasRef.current
+          if (el) el.style.setProperty('--th-cursor', makeCursor(zoom, panning))
+        }, [zoom, panning])
+
+        const notify = useCallback((msg) => {
+          setToast(msg)
+          setTimeout(() => setToast((cur) => (cur === msg ? '' : cur)), 2600)
+        }, [])
+        const log = useCallback((text) => {
+          setActivity((a) => [{ id: Math.random().toString(36).slice(2), text, at: new Date().toLocaleTimeString() }, ...a].slice(0, 40))
+        }, [])
+
+        const onDragStart = useCallback((e, agent) => {
+          if (e.button !== 0) return
+          if (!worldRef.current) return
+          const head = e.currentTarget
+          const node = head.closest('.th-node') || head
+          const pointerId = e.pointerId
+          const scale = zoomRef.current
+          dragRef.current = {
+            id: agent.id, startX: e.clientX, startY: e.clientY,
+            originX: agent.x, originY: agent.y, x: agent.x, y: agent.y, moved: false, scale,
+          }
+          try { head.setPointerCapture(pointerId) } catch {}
+          try { node.classList.add('dragging-node') } catch {}
+          const move = (ev) => {
+            const d = dragRef.current
+            if (!d) return
+            const dx = (ev.clientX - d.startX) / d.scale
+            const dy = (ev.clientY - d.startY) / d.scale
+            if (Math.abs(dx) + Math.abs(dy) > 3) d.moved = true
+            d.x = Math.max(0, d.originX + dx)
+            d.y = Math.max(0, d.originY + dy)
+            setBoard((b) => b ? { ...b, agents: b.agents.map((a) => a.id === d.id ? { ...a, x: d.x, y: d.y } : a) } : b)
+          }
+          const up = async () => {
+            const d = dragRef.current
+            try { head.releasePointerCapture?.(pointerId) } catch {}
+            try { node.classList.remove('dragging-node') } catch {}
+            window.removeEventListener('pointermove', move)
+            window.removeEventListener('pointerup', up)
+            dragRef.current = null
+            if (!d?.moved) return
+            try { await api('/move', { method: 'POST', body: { id: d.id, x: d.x, y: d.y } }) }
+            catch (err) { notify(`保存位置失败: ${err.message}`) }
+          }
+          window.addEventListener('pointermove', move)
+          window.addEventListener('pointerup', up)
+        }, [notify])
+
+        const saveAgent = async (data) => {
+          try {
+            await api('/agent', { method: 'POST', body: { ...data, workspaceId: data.workspaceId || workspaceId } })
+            setForm(null)
+            notify(data.id ? '已保存 Agent 卡片' : '已创建 Agent 卡片，点「实例化」建会话')
+            log(`保存卡片 <b>${data.name}</b>`)
+            await refresh()
+          } catch (e) { notify(`失败: ${e.message}`) }
+        }
+
+        const instantiate = async (agent) => {
+          const ws = agent.workspaceId || workspaceId
+          if (!ws) { notify('未绑定工作区，无法实例化'); return }
+          try {
+            notify('正在创建会话并发送初始化设定…')
+            const sessionId = await ctx.sessions.create({ workspaceId: ws })
+            await ctx.sessions.using(sessionId, { source: 'teamHub' }, async (ref) => {
+              await ref.ready
+              return ref.binding.session.prompt([{ type: 'text', text: initText(agent) }], 'queue', undefined, crypto.randomUUID())
+            })
+            await api('/agent', { method: 'POST', body: { ...agent, sessionId } })
+            log(`<b>${agent.name}</b> 已实例化并绑定会话`)
+            notify('已实例化，初始化设定已发送至新会话')
+            await refresh()
+          } catch (e) { notify(`实例化失败: ${e.message}`) }
+        }
+
+        /** 刷新实例：旧会话发保存进度→等其跑完→归档→建新会话→发恢复进度→重绑。 */
+        const runRefresh = async (agent, { saveText, restoreText }) => {
+          if (!agent?.sessionId) { notify('该 Agent 还未实例化'); setRefreshing(null); return }
+          setRefreshBusy(true)
+          const oldSid = agent.sessionId
+          const ws = agent.workspaceId || workspaceId
+          let step = 'start'
+          const trace = (s) => { step = s; log(`↳ ${s}`) }
+          try {
+            // 1) 旧会话发送保存进度提示词
+            trace('发送保存进度提示词')
+            notify('正在让旧会话保存进度…')
+            if (saveText.trim()) {
+              await ctx.sessions.using(oldSid, { source: 'teamHub' }, async (ref) => {
+                await ref.ready
+                const res = await ref.binding.session.prompt([{ type: 'text', text: saveText.trim() }], 'queue', undefined, crypto.randomUUID())
+                if (res && res.ok === false) throw new Error(res.error?.message || '保存提示词发送失败')
+              })
+              // 2) 等旧会话这一轮跑完（wait 在 idle / input-required / timeout 时返回）
+              trace('等待旧会话完成')
+              const waitRes = await ctx.remote.session.wait({ sessionId: oldSid, timeoutMs: 60000, maxMessages: 6 })
+              if (waitRes && waitRes.ok === false) throw new Error(`等待失败：${waitRes.error?.message || ''}`)
+            }
+            // 3) 归档旧会话
+            trace('归档旧会话')
+            await ctx.uiWorkspace?.archiveSession(oldSid, { stopActivity: true })
+            log(`<b>${agent.name}</b> 旧会话已归档`)
+            // 4) 建新会话
+            trace('创建新会话')
+            if (!ws) throw new Error('未绑定工作区')
+            const newSid = await ctx.sessions.create({ workspaceId: ws })
+            notify('新会话已创建，正在恢复进度…')
+            // 5) 新会话发恢复进度提示词
+            trace('发送恢复进度提示词')
+            await ctx.sessions.using(newSid, { source: 'teamHub' }, async (ref) => {
+              await ref.ready
+              const msgs = [{ type: 'text', text: restoreText?.trim() || t('defaultRestorePrompt') }]
+              const res = await ref.binding.session.prompt(msgs, 'queue', undefined, crypto.randomUUID())
+              if (res && res.ok === false) throw new Error(res.error?.message || '恢复提示词发送失败')
+            })
+            // 6) 重绑卡片
+            trace('重绑卡片')
+            await api('/agent', { method: 'POST', body: { ...agent, sessionId: newSid } })
+            log(`<b>${agent.name}</b> 已刷新实例并恢复进度`)
+            notify('刷新实例完成')
+            setRefreshing(null)
+            await refresh()
+          } catch (e) {
+            const msg = `刷新失败（${step}）: ${e?.message || e}`
+            log(`<b style="color:var(--dsw-alias-state-error-primary)">${msg}</b>`)
+            notify(msg)
+          } finally { setRefreshBusy(false) }
+        }
+
+        const removeAgent = async (agent) => {
+          if (!window.confirm(`移除 Agent「${agent.name}」？\n其会话将被归档；之后在侧边栏恢复该会话，Agent 会自动回到画布。`)) return
+          try {
+            if (agent.sessionId) await ctx.uiWorkspace?.archiveSession(agent.sessionId, { stopActivity: true })
+            await api(`/agent?id=${encodeURIComponent(agent.id)}`, { method: 'DELETE' })
+            log(`移除 <b>${agent.name}</b> 并归档会话`)
+            notify('已移除并归档会话')
+            await refresh(); await refreshRemoved()
+          } catch (e) { notify(`移除失败: ${e.message}`) }
+        }
+
+        const sendMessage = async (agent, text) => {
+          setComposer(null)
+          try {
+            await api('/message', { method: 'POST', body: { from: '团队面板', to: agent.id, text } })
+            setPulses((p) => [...p, { id: Math.random().toString(36).slice(2), from: null, to: agent.id }])
+            setTimeout(() => setPulses((p) => p.slice(1)), 1200)
+            log(`发消息 → <b>${agent.name}</b>`)
+            notify('消息已送达')
+            await refresh()
+          } catch (e) { notify(`失败: ${e.message}`) }
+        }
+
+        const showStatus = async (agent) => {
+          try {
+            const state = await api(`/status?id=${encodeURIComponent(agent.id)}`)
+            notify(state ? `状态：${state.active ? '活跃' : '空闲'} · ${state.running ? '运行中' : '未运行'}` : '状态暂不可用')
+          } catch (e) { notify(`失败: ${e.message}`) }
+        }
+
+        /** 卡片点击：中央切回原生会话 + 画布缩到右侧栏（彻底复用原生 UI）。 */
+        const openInSplit = useCallback((agent) => {
+          if (!agent?.sessionId) { notify('请先实例化该 Agent'); return }
+          ctx.uiWorkspace?.openSession(agent.sessionId)
+          try { sidebarRightSvc?.openTab(TAB_KIND, { params: { sessionId: agent.sessionId } }) }
+          catch (err) { console.warn('[team-hub] openTab failed:', err?.message) }
+        }, [ctx, notify])
+
+        const agents = board?.agents || []
+        const byId = useMemo(() => Object.fromEntries(agents.map((a) => [a.id, a])), [agents])
+        // 连线只来自真实沟通记录（每个 from→to 对只取最近一条），不再全连接。
+        const links = useMemo(() => {
+          const seen = new Map()
+          for (const m of [...(board?.messages || [])].reverse()) {
+            const key = `${m.from}->${m.to}`
+            if (!seen.has(key) && byId[m.from] && byId[m.to]) seen.set(key, { from: byId[m.from], to: byId[m.to] })
+          }
+          return [...seen.values()]
+        }, [board, byId])
+
+        return h('div', { className: `th-root ${props.compact ? 'th-compact' : ''}` },
+          h('div', { className: 'th-bar' },
+            h('span', { className: 'th-title' }, h(HubIcon, { size: 18, active: true }), t('title')),
+            h('span', { className: `th-ws-chip ${boundWorkspace ? 'bound' : ''}`, title: workspaceId || '' },
+              h('svg', { width: 13, height: 13, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'aria-hidden': true },
+                h('path', { d: 'M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z' }),
+              ),
+              boundWorkspace ? (workspaceTitle || t('boundWorkspace')) : t('globalWorkspace'),
+            ),
+            h('span', { className: 'th-sub' }, `${agents.length} 个 Agent · Ctrl+滚轮缩放`),
+            h('span', { className: 'th-spacer' }),
+            h('div', { className: 'th-zoom' },
+              h('button', { title: '缩小', onClick: () => setZoomClamped(zoom - 0.1) }, '−'),
+              h('span', { title: 'Ctrl+滚轮缩放' }, `${Math.round(zoom * 100)}%`),
+              h('button', { title: '放大', onClick: () => setZoomClamped(zoom + 0.1) }, '+'),
+              h('button', { title: '重置', onClick: () => setZoomClamped(1) }, '⟳'),
+            ),
+            h('button', { className: `th-btn ${boardOpen ? 'primary' : ''}`, onClick: () => setBoardOpen((v) => !v) }, t('teamBoard')),
+            h('button', { className: 'th-btn', onClick: () => { refresh(); refreshRemoved() } }, t('refresh')),
+            h('button', { className: 'th-btn primary', onClick: () => setForm({}) }, t('newAgent')),
+          ),
+          h('div', { className: 'th-canvas', ref: canvasRef },
+            h('div', { className: 'th-stage' },
+              h('div', { className: 'th-world', ref: worldRef, style: { transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` } },
+                h('svg', { className: 'th-links' },
+                  links.map(({ from, to }) => {
+                    const p = edgePoints(from, to)
+                    return h('path', { key: `${from.id}-${to.id}`, className: 'th-link',
+                      d: `M ${p.x1} ${p.y1} L ${p.x2} ${p.y2}` })
+                  }),
+                  pulses.map((pl) => {
+                    const to = byId[pl.to]
+                    if (!to) return null
+                    const x2 = to.x + CARD_W / 2, y2 = to.y - 22
+                    return h('circle', { key: pl.id, className: 'th-packet', r: 5 },
+                      h('animateMotion', { dur: '.9s', fill: 'freeze', path: `M 1200 30 Q ${(1200 + x2) / 2} ${Math.min(30, y2) - 80} ${x2} ${y2}` }),
+                    )
+                  }),
+                ),
+                agents.length === 0
+                  ? h('div', { className: 'th-empty' }, h('div', { style: { fontSize: 30 } }, '🗂️'), h('div', null, t('empty')), h('button', { className: 'th-btn primary', onClick: () => setForm({}) }, t('newAgent')))
+                  : agents.map((a) => h(AgentNode, {
+                      key: a.id, agent: a, ctx, notices,
+                      onDragStart,
+                      onMessage: (ag) => setComposer({ agent: ag }),
+                      onOpen: openInSplit,
+                      onEdit: (ag) => setForm(ag),
+                      onRemove: removeAgent,
+                      onStatus: showStatus,
+                      onInstantiate: instantiate,
+                      onRefresh: (ag) => setRefreshing(ag),
+                      onLogs: (ag) => setLogAgent(ag),
+                    })),
+                activity.length > 0 && h('div', { className: 'th-activity' },
+                  h('div', { style: { fontWeight: 650, marginBottom: 6 } }, t('activity')),
+                  activity.map((l) => h('div', { className: 'th-log', key: l.id, dangerouslySetInnerHTML: { __html: `${l.text}<br><span style="opacity:.6">${l.at}</span>` } })),
+                ),
+              ),
+            ),
+          ),
+          h('div', { className: `th-toast ${toast ? 'show' : ''}` }, toast),
+          error ? h('div', { className: 'th-toast show', style: { color: 'var(--dsw-alias-state-error-primary)' } }, error) : null,
+          form !== null ? h(AgentForm, { agent: form.id ? form : null, t, workspaceTitle, onClose: () => setForm(null), onSave: saveAgent }) : null,
+          composer ? h(Composer, { agent: composer.agent, t, onClose: () => setComposer(null), onSend: (text) => sendMessage(composer.agent, text) }) : null,
+          refreshing ? h(RefreshModal, { agent: refreshing, t, busy: refreshBusy, onClose: () => setRefreshing(null), onRun: (p) => runRefresh(refreshing, p) }) : null,
+          boardOpen ? h(TeamBoardPanel, { t, agents, refreshKey: boardKey, onClose: () => setBoardOpen(false), onLogs: (ag) => { setBoardOpen(false); setLogAgent(ag) } }) : null,
+          logAgent !== undefined ? h(ToolLogPanel, { t, agent: logAgent, onClose: () => setLogAgent(undefined) }) : null,
+        )
+      }
+
+      /* --------------------------------------------------------- 注册 */
+      const DICT = {
+        zh: {
+          title: '团队中枢', panel: '团队画布', workspaceAction: '在团队中枢打开', refresh: '刷新', newAgent: '新建 Agent',
+          boundWorkspace: '已绑定工作区', globalWorkspace: '全局视图（未绑定工作区）',
+          basicTab: '基本设定', advTab: '高级设定',
+          editAgent: '编辑 Agent', icon: '图标', name: '名称', identity: '身份设定',
+          duties: '职责边界', newAgentHint: '将在此工作区创建卡片，再点「实例化」建会话', noWorkspace: '未检测到工作区',
+          denyTools: '禁用工具（硬约束）', writeFiles: '可写文件（提示约束）', readFiles: '可读文件（提示约束）',
+          cancel: '取消', save: '保存', sendMessage: '发消息 / 派任务',
+          teamBoard: '团队看板', publicTasks: '公开团队任务', taskTitle: '任务标题', taskDetail: '任务详情',
+          noTasks: '暂无公开任务', cycleStatus: '点击切换状态', toolLogs: '工具调用日志', allAgents: '全部 Agent', noLogs: '暂无工具调用日志',
+          refreshInstance: '刷新实例', refreshHint: '旧会话先按「保存进度提示词」收尾，等运行结束后自动归档，再在新会话发送「恢复进度提示词」。',
+          savePrompt: '保存进度提示词', restorePrompt: '恢复进度提示词',
+          defaultSavePrompt: '请总结当前进度与待办，写入你的记忆，方便在新会话中恢复。完成后回复“已保存”。',
+          defaultRestorePrompt: '请从记忆中恢复之前的进度与待办，继续工作。',
+          startRefresh: '开始刷新', refreshing: '正在刷新…',
+          activity: '协作动态', empty: '还没有 Agent，点「新建 Agent」开始搭建你的团队画布',
+        },
+        en: {
+          title: 'Team Hub', panel: 'Team canvas', workspaceAction: 'Open in Team Hub', refresh: 'Refresh', newAgent: 'New agent',
+          boundWorkspace: 'Bound workspace', globalWorkspace: 'Global view (no workspace)',
+          basicTab: 'Basic', advTab: 'Advanced',
+          editAgent: 'Edit agent', icon: 'Icon', name: 'Name', identity: 'Identity',
+          duties: 'Responsibilities', newAgentHint: 'Card will be created here; click Instantiate to bind a session',
+          noWorkspace: 'No workspace detected', denyTools: 'Denied tools (hard)', writeFiles: 'Writable files (prompt)', readFiles: 'Readable files (prompt)',
+          cancel: 'Cancel', save: 'Save', sendMessage: 'Send message / task',
+          teamBoard: 'Team board', publicTasks: 'Public team tasks', taskTitle: 'Task title', taskDetail: 'Task detail',
+          noTasks: 'No public tasks', cycleStatus: 'Click to cycle status', toolLogs: 'Tool call logs', allAgents: 'All agents', noLogs: 'No tool call logs',
+          refreshInstance: 'Refresh instance', refreshHint: 'The old session wraps up with the save-progress prompt, then is archived; a new session receives the restore-progress prompt.',
+          savePrompt: 'Save-progress prompt', restorePrompt: 'Restore-progress prompt',
+          defaultSavePrompt: 'Summarize your current progress and TODOs into memory so a new session can resume. Reply "saved" when done.',
+          defaultRestorePrompt: 'Resume your previous progress and TODOs from memory, then continue working.',
+          startRefresh: 'Start refresh', refreshing: 'Refreshing…',
+          activity: 'Activity', empty: 'No agents yet — create one to start your board',
+        },
+      }
+
+      function apply(ctx) {
+        ctx.effect(() => ctx.locale.register(NS, DICT), 'team-hub: dict')
+        const t = ctx.locale.bind(NS)
+        const openSession = (id) => { if (id) ctx.uiWorkspace?.openSession(id) }
+
+        // 侧边栏右栏画布：点击卡片后中央切回原生会话、画布缩到右栏。
+        ctx.inject(['sidebarRight'], (svc) => { sidebarRightSvc = svc.get('sidebarRight') })
+        ctx.inject(['sidebarRightTabs'], (svc) => {
+          try {
+            const tabs = svc.get('sidebarRightTabs')
+            if (!tabs?.register) return
+            svc.effect(() => tabs.register({
+              id: TAB_ID, kind: TAB_KIND, priority: 'extension',
+              title: () => t('panel'),
+              guide: [{ id: 'team-hub', order: 45, title: () => t('panel'), description: () => t('workspaceAction') }],
+            }))
+          } catch (err) { console.warn('[team-hub] sidebar tab register failed:', err?.message) }
+        })
+        const Side = (props) => h(SidebarCanvas, { ...props, ctx, t, onOpen: (a) => openSession(a.sessionId) })
+        ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({ name: 'sidebar.right.pane.tab', key: TAB_ID }, Side))
+        ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({ name: 'sidebar.right.pane.tab.title', key: TAB_ID }, () => h('span', null, t('panel'))))
+
+        const Page = (props) => h(TeamHubPage, { ...props, ctx, t, openSession })
+        ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: PANEL_ID, locale: NS }, Page))
+        ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+          name: 'sidebar.panellist', id: PANEL_ID, order: 6, label: () => t('panel'), locale: NS,
+        }, HubIcon))
+        ctx.slots.inject('contextMenu.icon', () => ctx.slots.register({ name: 'contextMenu.icon', key: 'team-hub.icon' }, () => h(HubIcon, { size: 16 })))
+
+        ctx.inject(['contextMenus'], (svc) => {
+          try {
+            const menus = svc.get('contextMenus')
+            if (!menus?.register) return
+            svc.effect(() => menus.register({
+              id: 'team-hub.open', target: 'workspace', order: 50,
+              resolve: ({ workspaceId, displayTitle }) => [{
+                id: 'open-team-hub', label: t('workspaceAction'), icon: { key: 'team-hub.icon' },
+                run: () => {
+                  boundWorkspace = workspaceId
+                  boundWorkspaceTitle = displayTitle
+                  ctx.layout?.selectPanel(PANEL_ID)
+                },
+              }],
+            }))
+          } catch (err) { console.warn('[team-hub] 工作区菜单注册失败:', err?.message) }
+        })
+      }
+
+      return { apply, inject: ['slots', 'locale', 'layout', 'uiWorkspace', 'sessions', 'workspaces', 'contextMenus', 'remote', 'remote.session', 'sidebarRight', 'sidebarRightTabs'] }
+    },
+  })
+})()

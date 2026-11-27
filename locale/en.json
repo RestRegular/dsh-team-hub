@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Team Hub",
+    "description": "A canvas-style Agent collaboration board: manage agent cards, dispatch tasks across sessions, relay messages, and enforce permission boundaries.",
+    "detail": "docs/DETAIL.md"
+  }
+}

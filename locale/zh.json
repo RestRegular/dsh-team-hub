@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "团队中枢",
+    "description": "画布式 Agent 协作看板：管理 Agent 卡片、跨会话派发任务、传递消息，并配置权限边界。",
+    "detail": "docs/DETAIL.md"
+  }
+}

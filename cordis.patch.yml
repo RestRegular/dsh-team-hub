@@ -1,0 +1,4 @@
+- insert:
+    - id: team-hub
+      name: '@restregular/dsh-team-hub'
+      config: {}
