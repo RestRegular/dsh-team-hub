@@ -274,11 +274,14 @@
 .th-composer .th-send { width:38px; height:38px; border-radius:50%; border:0; background:var(--dsw-alias-button-primary-fill); color:var(--dsw-alias-bg-base); cursor:pointer; font-size:15px; flex:0 0 auto; transition:transform .16s ease, opacity .16s ease; }
 .th-composer .th-send:hover { transform:scale(1.06); }
 .th-composer .th-send:disabled { opacity:.4; cursor:not-allowed; }
-.th-activity { position:absolute; right:14px; top:14px; width:260px; max-height:calc(100% - 28px); overflow:auto; background:var(--dsw-alias-bg-layer-1); border:1px solid var(--dsw-alias-border-l1); border-radius:12px; padding:10px 12px; font-size:11px; z-index:4; box-shadow:0 6px 20px rgba(0,0,0,.12); }
-.th-log { padding:6px 0; border-bottom:1px dashed var(--dsw-alias-border-l1); color:var(--dsw-alias-label-secondary); animation:th-slide .3s ease both; }
+.th-activity { position:absolute; right:14px; top:14px; width:272px; max-height:calc(100% - 28px); overflow:auto; background:var(--dsw-alias-bg-layer-1); border:1px solid var(--dsw-alias-border-l1); border-radius:14px; padding:12px; font-size:12px; z-index:4; box-shadow:0 8px 28px rgba(0,0,0,.16); display:flex; flex-direction:column; gap:8px; }
+.th-activity-title { display:flex; align-items:center; gap:7px; font-size:12px; font-weight:700; color:var(--dsw-alias-label-primary); padding:2px 2px 9px; border-bottom:1px solid var(--dsw-alias-border-l1); }
+.th-activity-title::before { content:''; width:7px; height:7px; border-radius:50%; background:var(--dsw-alias-brand-primary); box-shadow:0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, transparent); }
+.th-log { position:relative; padding:8px 10px 8px 12px; background:var(--dsw-alias-bg-base); border:1px solid var(--dsw-alias-border-l1); border-radius:9px; color:var(--dsw-alias-label-secondary); line-height:1.5; animation:th-slide .3s ease both; }
+.th-log::before { content:''; position:absolute; left:0; top:8px; bottom:8px; width:3px; border-radius:3px; background:var(--dsw-alias-brand-primary); opacity:.65; }
+.th-log-time { display:block; margin-top:3px; font-size:10px; opacity:.6; font-variant-numeric:tabular-nums; }
 @keyframes th-slide { from{opacity:0; transform:translateX(10px)} to{opacity:1; transform:none} }
-.th-log b { color:var(--dsw-alias-label-primary); font-weight:600; }
-.th-empty { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; color:var(--dsw-alias-label-secondary); font-size:13px; }
+.th-log b { color:var(--dsw-alias-label-primary); font-weight:650; }
 /* 团队看板浮窗 */
 .th-board-panel { position:absolute; right:14px; top:56px; width:380px; max-height:calc(100% - 70px); overflow:auto; background:var(--dsw-alias-bg-overlay); border:1px solid var(--dsw-alias-border-l2); border-radius:14px; box-shadow:0 12px 40px rgba(0,0,0,.3); z-index:60; animation:th-rise .2s ease both; padding:14px 16px; }
 .th-board-head { display:flex; align-items:center; margin-bottom:10px; }
@@ -654,9 +657,18 @@
         const useSessions = props.useSessions
         const recentWs = useWorkspaces ? useWorkspaces((s) => pickRecentWorkspace(s.items, null)) : null
         const sessionByIds = useSessions ? useSessions((s) => s.byId) : null
-        const workspace = boundWorkspace
-          ? (useWorkspaces ? useWorkspaces((s) => s.items.find((w) => w.workspaceId === boundWorkspace)) : null) || { workspaceId: boundWorkspace, title: boundWorkspaceTitle }
-          : (recentWs && sessionByIds ? pickRecentWorkspace([recentWs], sessionByIds) : recentWs)
+        // 右侧栏画布绑定「当前会话所属的工作区」——从哪个会话打开就绑哪个工作区。
+        // 该槽是 session 作用域，props.sessionId 就是当前会话；按 sessionIds 反查所属工作区。
+        const sidebarSessionId = props.compact ? props.sessionId : undefined
+        const sidebarWs = useWorkspaces && sidebarSessionId
+          ? useWorkspaces((s) => (s.items || []).find((w) => (w.sessionIds || []).includes(sidebarSessionId)))
+          : null
+        const boundWs = useWorkspaces && boundWorkspace
+          ? useWorkspaces((s) => (s.items || []).find((w) => w.workspaceId === boundWorkspace))
+          : null
+        const workspace = sidebarWs
+          || (boundWorkspace ? boundWs || { workspaceId: boundWorkspace, title: boundWorkspaceTitle }
+            : (recentWs && sessionByIds ? pickRecentWorkspace([recentWs], sessionByIds) : recentWs))
         const workspaceId = workspace?.workspaceId
         const workspaceTitle = workspace?.title
         const notices = useRemoteNotices(ctx)
@@ -998,23 +1010,24 @@
                     )
                   }),
                 ),
-                agents.length === 0
-                  ? h('div', { className: 'th-empty' }, h('div', { style: { fontSize: 30 } }, '🗂️'), h('div', null, t('empty')), h('button', { className: 'th-btn primary', onClick: () => setForm({}) }, t('newAgent')))
-                  : agents.map((a) => h(AgentNode, {
-                      key: a.id, agent: a, ctx, notices,
-                      onDragStart,
-                      onMessage: (ag) => setComposer({ agent: ag }),
-                      onOpen: openInSplit,
-                      onEdit: (ag) => setForm(ag),
-                      onRemove: removeAgent,
-                      onStatus: showStatus,
-                      onInstantiate: instantiate,
-                      onRefresh: (ag) => setRefreshing(ag),
-                      onLogs: (ag) => setLogAgent(ag),
-                    })),
+                agents.map((a) => h(AgentNode, {
+                  key: a.id, agent: a, ctx, notices,
+                  onDragStart,
+                  onMessage: (ag) => setComposer({ agent: ag }),
+                  onOpen: openInSplit,
+                  onEdit: (ag) => setForm(ag),
+                  onRemove: removeAgent,
+                  onStatus: showStatus,
+                  onInstantiate: instantiate,
+                  onRefresh: (ag) => setRefreshing(ag),
+                  onLogs: (ag) => setLogAgent(ag),
+                })),
                 activity.length > 0 && h('div', { className: 'th-activity' },
-                  h('div', { style: { fontWeight: 650, marginBottom: 6 } }, t('activity')),
-                  activity.map((l) => h('div', { className: 'th-log', key: l.id, dangerouslySetInnerHTML: { __html: `${l.text}<br><span style="opacity:.6">${l.at}</span>` } })),
+                  h('div', { className: 'th-activity-title' }, t('activity')),
+                  activity.map((l) => h('div', { className: 'th-log', key: l.id },
+                    h('div', { dangerouslySetInnerHTML: { __html: l.text } }),
+                    h('span', { className: 'th-log-time' }, l.at),
+                  )),
                 ),
               ),
             ),
@@ -1046,7 +1059,7 @@
           defaultSavePrompt: '请总结当前进度与待办，写入你的记忆，方便在新会话中恢复。完成后回复“已保存”。',
           defaultRestorePrompt: '请从记忆中恢复之前的进度与待办，继续工作。',
           startRefresh: '开始刷新', refreshing: '正在刷新…',
-          activity: '协作动态', empty: '还没有 Agent，点「新建 Agent」开始搭建你的团队画布',
+          activity: '协作动态',
         },
         en: {
           title: 'Team Hub', panel: 'Team canvas', workspaceAction: 'Open in Team Hub', refresh: 'Refresh', newAgent: 'New agent',
@@ -1063,7 +1076,7 @@
           defaultSavePrompt: 'Summarize your current progress and TODOs into memory so a new session can resume. Reply "saved" when done.',
           defaultRestorePrompt: 'Resume your previous progress and TODOs from memory, then continue working.',
           startRefresh: 'Start refresh', refreshing: 'Refreshing…',
-          activity: 'Activity', empty: 'No agents yet — create one to start your board',
+          activity: 'Activity',
         },
       }
 
