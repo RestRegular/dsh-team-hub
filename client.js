@@ -194,6 +194,18 @@
 .th-compact .th-zoom button { width:20px; height:20px; }
 .th-compact .th-zoom span { min-width:38px; font-size:10px; }
 .th-compact .th-activity { width:200px; max-height:42%; top:auto; bottom:12px; right:10px; font-size:11px; padding:10px; }
+/* 工作区画布缩略图概览 */
+.th-thumbs { flex:1 1 auto; min-height:0; overflow:auto; padding:12px; display:grid; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); gap:12px; align-content:start; }
+.th-thumb { appearance:none; text-align:left; border:1px solid var(--dsw-alias-border-l2); border-radius:12px; background:var(--dsw-alias-bg-layer-2); padding:10px; cursor:pointer; transition:border-color .16s ease, transform .16s ease, box-shadow .16s ease; color:var(--dsw-alias-label-primary); font-family:inherit; }
+.th-thumb:hover { border-color:var(--dsw-alias-brand-primary); transform:translateY(-2px); box-shadow:0 8px 20px rgba(0,0,0,.14); }
+.th-thumb.on { border-color:var(--dsw-alias-brand-primary); box-shadow:0 0 0 2px color-mix(in srgb, var(--dsw-alias-brand-primary) 28%, transparent); }
+.th-thumb-title { display:flex; align-items:center; gap:6px; font-size:12px; font-weight:650; margin-bottom:8px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.th-thumb-title svg { flex:0 0 auto; color:var(--dsw-alias-brand-primary); }
+.th-thumb-canvas { display:block; width:100%; height:92px; border-radius:8px; overflow:hidden; background-color:var(--dsw-alias-bg-base); background-image:linear-gradient(to right, var(--dsw-alias-border-l1) 1px, transparent 1px), linear-gradient(to bottom, var(--dsw-alias-border-l1) 1px, transparent 1px); background-size:12px 12px; border:1px solid var(--dsw-alias-border-l1); }
+.th-thumb-dot { position:absolute; border-radius:3px; background:var(--dsw-alias-brand-primary); opacity:.75; min-width:5px; min-height:5px; }
+.th-thumb-line { stroke:var(--dsw-alias-brand-primary); stroke-width:1; opacity:.4; }
+.th-thumb-meta { font-size:10px; color:var(--dsw-alias-label-secondary); margin-top:7px; }
+.th-thumb-empty { display:flex; align-items:center; justify-content:center; height:100%; font-size:11px; color:var(--dsw-alias-label-secondary); opacity:.7; }
 .th-bar { display:flex; align-items:center; gap:10px; padding:10px 16px; border-bottom:1px solid var(--dsw-alias-border-l1); background:var(--dsw-alias-bg-layer-1); flex:0 0 auto; z-index:5; flex-wrap:wrap; }
 .th-title { font-size:15px; font-weight:650; letter-spacing:.2px; display:flex; align-items:center; gap:8px; }
 .th-title svg { color:var(--dsw-alias-brand-primary); }
@@ -650,6 +662,57 @@
         return h(TeamHubPage, { ...props, compact: true })
       }
 
+      /** 工作区画布缩略图：按工作区分组，画出卡片点位与连线的微缩图。 */
+      function ThumbnailGrid({ workspaces, allBoards, currentId, onPick }) {
+        if (!workspaces || workspaces.length === 0) {
+          return h('div', { className: 'th-thumbs' }, h('div', { className: 'th-muted' }, '暂无工作区'))
+        }
+        return h('div', { className: 'th-thumbs' },
+          workspaces.map((ws) => {
+            const agents = (allBoards?.agents || []).filter((a) => a.workspaceId === ws.workspaceId)
+            const ids = new Set(agents.map((a) => a.id))
+            const links = (allBoards?.messages || []).filter((m) => ids.has(m.from) && ids.has(m.to))
+            const pos = (a) => ({
+              x: Math.max(6, Math.min(94, 10 + ((a.x || 0) % 260) / 260 * 80)),
+              y: Math.max(6, Math.min(94, 10 + ((a.y || 0) % 200) / 200 * 80)),
+            })
+            return h('button', {
+              className: `th-thumb ${currentId === ws.workspaceId ? 'on' : ''}`,
+              key: ws.workspaceId,
+              onClick: () => onPick(ws.workspaceId),
+              title: ws.displayTitle || ws.title || ws.workspaceId,
+            },
+              h('div', { className: 'th-thumb-title' },
+                h('svg', { width: 13, height: 13, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2 },
+                  h('path', { d: 'M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z' }),
+                ),
+                ws.displayTitle || ws.title || ws.workspaceId,
+              ),
+              h('div', { className: 'th-thumb-canvas' },
+                agents.length === 0
+                  ? h('div', { className: 'th-thumb-empty' }, '空画布')
+                  : [
+                      h('svg', { key: 'lines', style: { position: 'absolute', inset: 0, width: '100%', height: '100%' } },
+                        links.map((m, i) => {
+                          const a = agents.find((x) => x.id === m.from), b = agents.find((x) => x.id === m.to)
+                          if (!a || !b) return null
+                          const pa = pos(a), pb = pos(b)
+                          return h('line', { key: i, className: 'th-thumb-line', x1: `${pa.x}%`, y1: `${pa.y}%`, x2: `${pb.x}%`, y2: `${pb.y}%` })
+                        }),
+                      ),
+                      ...agents.map((a) => {
+                        const p = pos(a)
+                        return h('span', { key: a.id, className: 'th-thumb-dot', title: a.name,
+                          style: { left: `${p.x}%`, top: `${p.y}%` } })
+                      }),
+                    ],
+              ),
+              h('div', { className: 'th-thumb-meta' }, `${agents.length} 个 Agent · ${(ws.sessionIds || []).length} 个会话`),
+            )
+          }),
+        )
+      }
+
       /* --------------------------------------------------------- 主面板 */
       function pickRecentWorkspace(items, sessionsById) {
         let selected, selectedTime = Number.NEGATIVE_INFINITY
@@ -690,11 +753,17 @@
         const boundWs = useWorkspaces && boundWorkspace
           ? useWorkspaces((s) => (s.items || []).find((w) => w.workspaceId === boundWorkspace))
           : null
-        const workspace = sidebarWs
+        // 侧栏从工作区缩略图进入时，以点选的工作区为准。
+        const pickedWs = props.compact && selectedWsId && useWorkspaces
+          ? useWorkspaces((s) => (s.items || []).find((w) => w.workspaceId === selectedWsId))
+          : null
+        const workspace = (props.compact && pickedWs)
+          || sidebarWs
           || (boundWorkspace ? boundWs || { workspaceId: boundWorkspace, title: boundWorkspaceTitle }
             : (recentWs && sessionByIds ? pickRecentWorkspace([recentWs], sessionByIds) : recentWs))
         const workspaceId = workspace?.workspaceId
         const workspaceTitle = workspace?.title
+        const wsItems = useWorkspaces ? useWorkspaces((s) => s.items || []) : []
         const notices = useRemoteNotices(ctx)
 
         const [board, setBoard] = useState(null)
@@ -712,7 +781,13 @@
         const [boardKey, setBoardKey] = useState(0)
         const [activity, setActivity] = useState([])
         const [pulses, setPulses] = useState([])
+        // 侧栏概览：compact 默认展示全部工作区画布缩略图，点选后进入该工作区画布。
+        const [overviewMode, setOverviewMode] = useState(!!props.compact)
+        const [selectedWsId, setSelectedWsId] = useState(null)
+        const [allBoards, setAllBoards] = useState({})
+        const [showMessages, setShowMessages] = useState(true)
         const [zoom, setZoom] = useState(props.compact ? 0.6 : 1)
+        const showCanvas = !(props.compact && overviewMode)
         const [pan, setPan] = useState({ x: 60, y: 60 })
         const [panning, setPanning] = useState(false)
         const dragRef = useRef(null)
@@ -734,6 +809,12 @@
         }, [workspaceId])
         useEffect(() => { refresh(); refreshRemoved() }, [refresh, refreshRemoved])
         useEffect(() => { if (workspaceId) { refresh(); refreshRemoved() } }, [workspaceId, refresh, refreshRemoved])
+        // 概览缩略图：拉整份看板，按工作区分组渲染。
+        const refreshAll = useCallback(async () => {
+          if (!props.compact) return
+          try { setAllBoards(await api('/state')) } catch {}
+        }, [props.compact])
+        useEffect(() => { refreshAll() }, [refreshAll])
 
         useEffect(() => {
           const src = ctx?.workspaces?.list
@@ -784,7 +865,7 @@
           }
           el.addEventListener('wheel', onWheel, { passive: false })
           return () => el.removeEventListener('wheel', onWheel)
-        }, [])
+        }, [showCanvas])
 
         // 拖拽空白处平移画布（改 pan transform）；点在卡片上不触发。
         useEffect(() => {
@@ -813,13 +894,13 @@
             window.removeEventListener('pointermove', move)
             window.removeEventListener('pointerup', up)
           }
-        }, [])
+        }, [showCanvas])
 
         // 鼠标指针始终自定义，尺寸随 zoom 变化；用 CSS 变量覆盖整个画布子树。
         useEffect(() => {
           const el = canvasRef.current
           if (el) el.style.setProperty('--th-cursor', makeCursor(zoom, panning))
-        }, [zoom, panning])
+        }, [zoom, panning, showCanvas])
 
         const notify = useCallback((msg) => {
           setToast(msg)
@@ -1001,30 +1082,54 @@
         return h('div', { className: `th-root ${props.compact ? 'th-compact' : ''}` },
           h('div', { className: 'th-bar' },
             h('span', { className: 'th-title' }, h(HubIcon, { size: 18, active: true }), t('title')),
-            h('span', { className: `th-ws-chip ${boundWorkspace ? 'bound' : ''}`, title: workspaceId || '' },
+            h('span', { className: `th-ws-chip ${workspaceId ? 'bound' : ''}`, title: workspaceId || '' },
               h('svg', { width: 13, height: 13, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'aria-hidden': true },
                 h('path', { d: 'M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z' }),
               ),
-              boundWorkspace ? (workspaceTitle || t('boundWorkspace')) : t('globalWorkspace'),
+              props.compact && overviewMode ? t('allWorkspaces') || '全部工作区'
+                : (workspaceId ? (workspaceTitle || t('boundWorkspace')) : t('globalWorkspace')),
             ),
-            h('span', { className: 'th-sub' }, `${agents.length} 个 Agent · Ctrl+滚轮缩放`),
+            h('span', { className: 'th-sub' }, props.compact ? '' : `${agents.length} 个 Agent · Ctrl+滚轮缩放`),
             h('span', { className: 'th-spacer' }),
+            props.compact
+              ? h('button', {
+                  className: 'th-btn',
+                  title: t('backToList') || '返回画布列表',
+                  onClick: () => { setOverviewMode(true); setSelectedWsId(null) },
+                }, `◀ ${t('backToList') || '画布列表'}`)
+              : null,
             props.compact ? h('button', {
               className: 'th-btn primary',
               title: t('expandCanvas') || '切回整个画布',
-              onClick: () => ctx.layout?.selectPanel?.(PANEL_ID),
-            }, (props.compact ? '⤢ ' : '') + (t('expandCanvas') || '切回整个画布')) : null,
-            h('div', { className: 'th-zoom' },
+              onClick: () => {
+                // 当前选中的工作区设为绑定视图，主面板打开后自动选中它。
+                const ws = wsItems.find((w) => w.workspaceId === (selectedWsId || workspaceId))
+                  || (boundWorkspace ? wsItems.find((w) => w.workspaceId === boundWorkspace) : null)
+                if (ws) { boundWorkspace = ws.workspaceId; boundWorkspaceTitle = ws.displayTitle || ws.title || '' }
+                ctx.layout?.selectPanel?.(PANEL_ID)
+              },
+            }, `⤢ ${t('expandCanvas') || '切回整个画布'}`) : null,
+            !props.compact ? h('div', { className: 'th-zoom' },
               h('button', { title: '缩小', onClick: () => setZoomClamped(zoom - 0.1) }, '−'),
               h('span', { title: 'Ctrl+滚轮缩放' }, `${Math.round(zoom * 100)}%`),
               h('button', { title: '放大', onClick: () => setZoomClamped(zoom + 0.1) }, '+'),
               h('button', { title: '重置', onClick: () => setZoomClamped(1) }, '⟳'),
-            ),
-            h('button', { className: `th-btn ${boardOpen ? 'primary' : ''}`, onClick: () => setBoardOpen((v) => !v) }, t('teamBoard')),
-            h('button', { className: 'th-btn', onClick: () => { refresh(); refreshRemoved() } }, t('refresh')),
-            h('button', { className: 'th-btn primary', onClick: () => setForm({}) }, t('newAgent')),
+            ) : null,
+            h('button', {
+              className: `th-btn ${showMessages ? 'primary' : ''}`,
+              title: t('toggleMessages') || '显示/隐藏协作动态',
+              onClick: () => setShowMessages((v) => !v),
+            }, showMessages ? (t('hideMessages') || '隐藏动态') : (t('showMessages') || '显示动态')),
+            !props.compact ? h('button', { className: `th-btn ${boardOpen ? 'primary' : ''}`, onClick: () => setBoardOpen((v) => !v) }, t('teamBoard')) : null,
+            !props.compact ? h('button', { className: 'th-btn', onClick: () => { refresh(); refreshRemoved() } }, t('refresh')) : null,
+            !props.compact ? h('button', { className: 'th-btn primary', onClick: () => setForm({}) }, t('newAgent')) : null,
           ),
-          h('div', { className: 'th-canvas', ref: canvasRef },
+          props.compact && overviewMode
+            ? h(ThumbnailGrid, {
+                workspaces: wsItems, allBoards, currentId: workspaceId,
+                onPick: (id) => { setSelectedWsId(id); setOverviewMode(false) },
+              })
+            : h('div', { className: 'th-canvas', ref: canvasRef },
             h('div', { className: 'th-stage' },
               h('div', { className: 'th-world', ref: worldRef, style: { transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` } },
                 h('svg', { className: 'th-links' },
@@ -1056,7 +1161,7 @@
                 })),
               ),
             ),
-            activity.length > 0 && h('div', { className: 'th-activity' },
+            showMessages && activity.length > 0 && h('div', { className: 'th-activity' },
               h('div', { className: 'th-activity-title' }, t('activity')),
               activity.map((l) => h('div', { className: 'th-log', key: l.id },
                 h('div', { dangerouslySetInnerHTML: { __html: l.text } }),
@@ -1092,6 +1197,7 @@
           defaultRestorePrompt: '请从记忆中恢复之前的进度与待办，继续工作。',
           startRefresh: '开始刷新', refreshing: '正在刷新…',
           activity: '协作动态', expandCanvas: '切回整个画布',
+          backToList: '画布列表', toggleMessages: '显示/隐藏协作动态', hideMessages: '隐藏动态', showMessages: '显示动态', allWorkspaces: '全部工作区',
           canCreateAgent: '允许该 Agent 创建其他 Agent（硬约束）', canCreateAgentHint: '勾选后该 Agent 才可使用 team_hub_create_agent 工具；未勾选将被系统拦截。',
         },
         en: {
@@ -1110,6 +1216,7 @@
           defaultRestorePrompt: 'Resume your previous progress and TODOs from memory, then continue working.',
           startRefresh: 'Start refresh', refreshing: 'Refreshing…',
           activity: 'Activity', expandCanvas: 'Back to full canvas',
+          backToList: 'Canvas list', toggleMessages: 'Show/hide activity', hideMessages: 'Hide activity', showMessages: 'Show activity', allWorkspaces: 'All workspaces',
           canCreateAgent: 'Allow this agent to create other agents (hard constraint)', canCreateAgentHint: 'Only when checked can this agent use the team_hub_create_agent tool; otherwise it is blocked by the system.',
         },
       }
