@@ -662,13 +662,16 @@
         return h(TeamHubPage, { ...props, compact: true })
       }
 
-      /** 工作区画布缩略图：按工作区分组，画出卡片点位与连线的微缩图。 */
+      /** 工作区画布缩略图：只列出实际有卡片的工作区，画出卡片点位与连线的微缩图。 */
       function ThumbnailGrid({ workspaces, allBoards, currentId, onPick }) {
-        if (!workspaces || workspaces.length === 0) {
-          return h('div', { className: 'th-thumbs' }, h('div', { className: 'th-muted' }, '暂无工作区'))
+        const agentsAll = allBoards?.agents || []
+        // 只保留确实放了卡片的工作区；空工作区不出现在概览里。
+        const withCards = (workspaces || []).filter((ws) => agentsAll.some((a) => a.workspaceId === ws.workspaceId))
+        if (withCards.length === 0) {
+          return h('div', { className: 'th-thumbs' }, h('div', { className: 'th-muted' }, '暂无含 Agent 卡片的画布'))
         }
         return h('div', { className: 'th-thumbs' },
-          workspaces.map((ws) => {
+          withCards.map((ws) => {
             const agents = (allBoards?.agents || []).filter((a) => a.workspaceId === ws.workspaceId)
             const ids = new Set(agents.map((a) => a.id))
             const links = (allBoards?.messages || []).filter((m) => ids.has(m.from) && ids.has(m.to))
@@ -744,20 +747,25 @@
         const useSessions = props.useSessions
         const useSessionStatus = props.useSessionStatus
         const statusMap = useSessionStatus ? useSessionStatus((s) => s) : null
-        const recentWs = useWorkspaces ? useWorkspaces((s) => pickRecentWorkspace(s.items, null)) : null
+        // 所有 hook 必须无条件调用：下面用普通 JS 从 wsItems 派生，避免 selectedWsId / boundWorkspace
+        // 变化时多调或少调 hook（那会触发 React「Rendered more hooks」让画布崩溃、侧栏打不开）。
+        const wsItems = useWorkspaces ? useWorkspaces((s) => s.items || []) : []
         const sessionByIds = useSessions ? useSessions((s) => s.byId) : null
+        const recentWs = wsItems.length ? pickRecentWorkspace(wsItems, null) : null
         // 右侧栏画布绑定「当前会话所属的工作区」——从哪个会话打开就绑哪个工作区。
         // 该槽是 session 作用域，props.sessionId 就是当前会话；按 sessionIds 反查所属工作区。
         const sidebarSessionId = props.compact ? props.sessionId : undefined
-        const sidebarWs = useWorkspaces && sidebarSessionId
-          ? useWorkspaces((s) => (s.items || []).find((w) => (w.sessionIds || []).includes(sidebarSessionId)))
+        const sidebarWs = sidebarSessionId
+          ? wsItems.find((w) => (w.sessionIds || []).includes(sidebarSessionId))
           : null
-        const boundWs = useWorkspaces && boundWorkspace
-          ? useWorkspaces((s) => (s.items || []).find((w) => w.workspaceId === boundWorkspace))
+        // 会话已绑定工作区时，侧栏直接进入该画布；否则显示缩略图概览。
+        const initialOverview = !!props.compact && !sidebarWs && !boundWorkspace
+        const boundWs = boundWorkspace
+          ? wsItems.find((w) => w.workspaceId === boundWorkspace)
           : null
         // 侧栏从工作区缩略图进入时，以点选的工作区为准。
-        const pickedWs = props.compact && selectedWsId && useWorkspaces
-          ? useWorkspaces((s) => (s.items || []).find((w) => w.workspaceId === selectedWsId))
+        const pickedWs = props.compact && selectedWsId
+          ? wsItems.find((w) => w.workspaceId === selectedWsId)
           : null
         const workspace = (props.compact && pickedWs)
           || sidebarWs
@@ -765,7 +773,6 @@
             : (recentWs && sessionByIds ? pickRecentWorkspace([recentWs], sessionByIds) : recentWs))
         const workspaceId = workspace?.workspaceId
         const workspaceTitle = workspace?.title
-        const wsItems = useWorkspaces ? useWorkspaces((s) => s.items || []) : []
         const notices = useRemoteNotices(ctx)
 
         const [board, setBoard] = useState(null)
@@ -783,10 +790,11 @@
         const [boardKey, setBoardKey] = useState(0)
         const [activity, setActivity] = useState([])
         const [pulses, setPulses] = useState([])
-        // 侧栏概览：compact 默认展示全部工作区画布缩略图，点选后进入该工作区画布。
-        const [overviewMode, setOverviewMode] = useState(!!props.compact)
+        // 侧栏概览：无绑定工作区时展示缩略图，有绑定则直接进入该工作区画布。
+        const [overviewMode, setOverviewMode] = useState(initialOverview)
         const [allBoards, setAllBoards] = useState({})
         const [showMessages, setShowMessages] = useState(true)
+        const userNavigatedRef = useRef(false) // 用户是否手动点过缩略图/返回列表
         const [zoom, setZoom] = useState(props.compact ? 0.6 : 1)
         const showCanvas = !(props.compact && overviewMode)
         const [pan, setPan] = useState({ x: 60, y: 60 })
@@ -816,6 +824,15 @@
           try { setAllBoards(await api('/state')) } catch {}
         }, [props.compact])
         useEffect(() => { refreshAll() }, [refreshAll])
+
+        // 会话绑定的工作区可能后加载完成（snapshot phase ready 后才有）；用户未手动导航时自动进入该画布。
+        const sidebarWsId = sidebarWs?.workspaceId
+        useEffect(() => {
+          if (props.compact && !userNavigatedRef.current && sidebarWsId) {
+            setSelectedWsId(sidebarWsId)
+            setOverviewMode(false)
+          }
+        }, [props.compact, sidebarWsId])
 
         useEffect(() => {
           const src = ctx?.workspaces?.list
@@ -1092,12 +1109,13 @@
             ),
             h('span', { className: 'th-sub' }, props.compact ? '' : `${agents.length} 个 Agent · Ctrl+滚轮缩放`),
             h('span', { className: 'th-spacer' }),
-            props.compact
+            // 侧栏在「画布模式」才显示返回缩略图列表的按钮；概览模式下本来就在列表里。
+            props.compact && !overviewMode
               ? h('button', {
                   className: 'th-btn',
                   title: t('backToList') || '返回画布列表',
-                  onClick: () => { setOverviewMode(true); setSelectedWsId(null) },
-                }, `◀ ${t('backToList') || '画布列表'}`)
+                  onClick: () => { userNavigatedRef.current = true; setOverviewMode(true); setSelectedWsId(null) },
+                }, `◀ ${t('backToList') || '列表'}`)
               : null,
             props.compact ? h('button', {
               className: 'th-btn primary',
@@ -1109,7 +1127,7 @@
                 if (ws) { boundWorkspace = ws.workspaceId; boundWorkspaceTitle = ws.displayTitle || ws.title || '' }
                 ctx.layout?.selectPanel?.(PANEL_ID)
               },
-            }, `⤢ ${t('expandCanvas') || '切回整个画布'}`) : null,
+            }, `⤢ ${props.compact ? (t('expandCanvasShort') || '全画布') : (t('expandCanvas') || '切回整个画布')}`) : null,
             !props.compact ? h('div', { className: 'th-zoom' },
               h('button', { title: '缩小', onClick: () => setZoomClamped(zoom - 0.1) }, '−'),
               h('span', { title: 'Ctrl+滚轮缩放' }, `${Math.round(zoom * 100)}%`),
@@ -1128,7 +1146,7 @@
           props.compact && overviewMode
             ? h(ThumbnailGrid, {
                 workspaces: wsItems, allBoards, currentId: workspaceId,
-                onPick: (id) => { setSelectedWsId(id); setOverviewMode(false) },
+                onPick: (id) => { userNavigatedRef.current = true; setSelectedWsId(id); setOverviewMode(false) },
               })
             : h('div', { className: 'th-canvas', ref: canvasRef },
             h('div', { className: 'th-stage' },
@@ -1198,7 +1216,7 @@
           defaultRestorePrompt: '请从记忆中恢复之前的进度与待办，继续工作。',
           startRefresh: '开始刷新', refreshing: '正在刷新…',
           activity: '协作动态', expandCanvas: '切回整个画布',
-          backToList: '画布列表', toggleMessages: '显示/隐藏协作动态', hideMessages: '隐藏动态', showMessages: '显示动态', allWorkspaces: '全部工作区',
+          backToList: '画布列表', toggleMessages: '显示/隐藏协作动态', hideMessages: '隐藏动态', showMessages: '显示动态', allWorkspaces: '全部工作区', expandCanvasShort: '全画布',
           canCreateAgent: '允许该 Agent 创建其他 Agent（硬约束）', canCreateAgentHint: '勾选后该 Agent 才可使用 team_hub_create_agent 工具；未勾选将被系统拦截。',
         },
         en: {
@@ -1217,7 +1235,7 @@
           defaultRestorePrompt: 'Resume your previous progress and TODOs from memory, then continue working.',
           startRefresh: 'Start refresh', refreshing: 'Refreshing…',
           activity: 'Activity', expandCanvas: 'Back to full canvas',
-          backToList: 'Canvas list', toggleMessages: 'Show/hide activity', hideMessages: 'Hide activity', showMessages: 'Show activity', allWorkspaces: 'All workspaces',
+          backToList: 'Canvas list', toggleMessages: 'Show/hide activity', hideMessages: 'Hide activity', showMessages: 'Show activity', allWorkspaces: 'All workspaces', expandCanvasShort: 'Full canvas',
           canCreateAgent: 'Allow this agent to create other agents (hard constraint)', canCreateAgentHint: 'Only when checked can this agent use the team_hub_create_agent tool; otherwise it is blocked by the system.',
         },
       }
