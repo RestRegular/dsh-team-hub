@@ -75,6 +75,18 @@
         return p.join('\n')
       }
 
+      /** 把 TeamHub 会话重命名为【TeamHub】${Agent名称}，便于在会话列表里识别归属。 */
+      async function renameTeamSession(ctx, sessionId, agentName) {
+        if (!sessionId || !agentName) return
+        try {
+          await ctx.sessions.using(sessionId, { source: 'teamHub' }, async (ref) => {
+            await ref.ready
+            const res = await ref.binding.session.rename(`【TeamHub】${agentName}`)
+            if (res && res.ok === false) throw new Error(res.error?.message || '重命名失败')
+          })
+        } catch (err) { console.warn('[team-hub] rename session failed:', err?.message) }
+      }
+
       /** 用宿主原生 /permission 命令设置会话权限（与输入框权限组件同一个写入路径）。 */
       async function applySessionPermission(ctx, sessionId, preset) {
         if (!preset || !sessionId) return
@@ -310,6 +322,10 @@
 .th-node.dragging-node { transition:none; z-index:20; }
 .th-card { position:relative; width:236px; border:1px solid var(--dsw-alias-border-l2); border-radius:14px; background:var(--dsw-alias-bg-layer-1); box-shadow:0 6px 22px rgba(0,0,0,.14); overflow:hidden; transition:box-shadow .18s ease, border-color .18s ease; }
 .th-card:hover { box-shadow:0 10px 32px rgba(0,0,0,.22); border-color:var(--dsw-alias-brand-primary); }
+/* 当前会话对应的 Agent 卡片：加粗高亮边框 + 外发光，突出显示 */
+.th-node-active .th-card { border:2px solid var(--dsw-alias-brand-primary); box-shadow:0 0 0 4px color-mix(in srgb, var(--dsw-alias-brand-primary) 24%, transparent), 0 10px 32px rgba(0,0,0,.22); }
+.th-node-active .th-head { background:color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, var(--dsw-alias-bg-layer-2)); }
+.th-node-active::after { content:'当前会话'; position:absolute; right:6px; top:-9px; z-index:2; font-size:9px; font-weight:700; line-height:1; padding:3px 6px; border-radius:6px; background:var(--dsw-alias-brand-primary); color:var(--dsw-alias-bg-base); }
 .th-enter { animation:th-pop .28s ease both; }
 @keyframes th-pop { from { opacity:0; } to { opacity:1; } }
 /* 卡片上方外部的气泡：约两行高，实时内容向上滚屏 */
@@ -478,15 +494,16 @@
         )
       }
 
-      function AgentCard({ agent, feed, notices, statusMap, onDragStart, onMessage, onOpen, onEdit, onRemove, onStatus, onInstantiate, onRefresh, onLogs }) {
+      function AgentCard({ agent, feed, notices, statusMap, active, onDragStart, onMessage, onOpen, onEdit, onRemove, onStatus, onInstantiate, onRefresh, onLogs }) {
         const status = effectiveStatus(agent, statusMap)
         const sid = agent.sessionId
         const extra = sid ? (notices[sid] || []) : []
         const all = [...feed, ...extra.map((n) => ({ kind: n.kind, text: n.text, seq: n.ts }))]
         return h('div', {
-          className: 'th-node th-enter',
+          className: `th-node th-enter ${active ? 'th-node-active' : ''}`,
           style: { transform: `translate(${agent.x}px, ${agent.y}px)` },
           'data-agent': agent.id,
+          title: active ? '当前会话对应的 Agent' : undefined,
         },
           sid ? h(BubbleOut, { items: all, status, onClick: () => onOpen(agent) })
             : h('div', { className: 'th-bubble-out', style: { opacity: .65 }, title: '实例化后显示实时内容' },
@@ -836,9 +853,9 @@
         return selected
       }
 
-      function AgentNode({ agent, ctx, notices, statusMap, ...handlers }) {
+      function AgentNode({ agent, ctx, notices, statusMap, active, ...handlers }) {
         const feed = useAgentFeed(ctx, agent.sessionId)
-        return h(AgentCard, { agent, feed, notices, statusMap, ...handlers })
+        return h(AgentCard, { agent, feed, notices, statusMap, active, ...handlers })
       }
 
       function TeamHubPage(props) {
@@ -1161,6 +1178,7 @@
               await ref.ready
               return ref.binding.session.prompt([{ type: 'text', text: initText(agent) }], 'queue', undefined, crypto.randomUUID())
             })
+            await renameTeamSession(ctx, sessionId, agent.name)
             if (agent.defaultPermission) {
               await applySessionPermission(ctx, sessionId, agent.defaultPermission)
               log(`<b>${agent.name}</b> 权限已设为 ${agent.defaultPermission}`)
@@ -1209,6 +1227,7 @@
             trace('创建新会话')
             if (!ws) throw new Error('未绑定工作区')
             const newSid = await ctx.sessions.create({ workspaceId: ws })
+            await renameTeamSession(ctx, newSid, agent.name)
             notify('新会话已创建，正在恢复进度…')
             // 6) 新会话先重发 Agent 设定与职责边界（与「实例化」一致），再发恢复进度提示词，
             //    最后把旧会话未处理的排队消息按原顺序重发（统一按 queue 投递，保证顺序确定）。
@@ -1416,6 +1435,7 @@
                 ),
                 agents.map((a) => h(AgentNode, {
                   key: a.id, agent: a, ctx, notices, statusMap,
+                  active: !!(props.compact && sidebarSessionId && a.sessionId === sidebarSessionId),
                   onDragStart,
                   onMessage: (ag) => setComposer({ agent: ag }),
                   onOpen: openInSplit,
