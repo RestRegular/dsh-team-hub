@@ -103,8 +103,15 @@ function createStore() {
       if (presets && typeof presets === 'object') {
         for (const key of ['identity', 'duties', 'savePrompt', 'restorePrompt']) {
           if (Array.isArray(presets[key])) board.presets[key] = presets[key]
-            .filter((x) => typeof x === 'string' && x.trim()).slice(0, 100)
-            .map((x) => ({ label: String(x).split('\n')[0].slice(0, 40) || '预设', value: String(x).slice(0, 4000) }))
+            .filter((x) => (typeof x === 'string' && x.trim()) || (x && typeof x === 'object'))
+            .slice(0, 100)
+            .map((x) => {
+              if (x && typeof x === 'object') {
+                const value = String(x.value ?? '').slice(0, 4000)
+                return { label: String(x.label ?? '').slice(0, 80) || value.split('\n')[0].slice(0, 40) || '预设', value }
+              }
+              return { label: String(x).split('\n')[0].slice(0, 40) || '预设', value: String(x).slice(0, 4000) }
+            })
         }
       }
       if (settings && typeof settings === 'object') board.settings = { ...board.settings, ...settings }

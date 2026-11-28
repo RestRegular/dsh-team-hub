@@ -287,10 +287,10 @@
 .th-thumb-title svg { flex:0 0 auto; color:var(--dsw-alias-brand-primary); }
 .th-thumb-canvas { position:relative; display:block; width:100%; height:92px; border-radius:8px; overflow:hidden; background-color:var(--dsw-alias-bg-base); background-image:linear-gradient(to right, var(--dsw-alias-border-l1) 1px, transparent 1px), linear-gradient(to bottom, var(--dsw-alias-border-l1) 1px, transparent 1px); background-size:12px 12px; border:1px solid var(--dsw-alias-border-l1); }
 .th-thumb-svg { position:absolute; inset:0; width:100%; height:100%; }
-.th-thumb-rect { fill:var(--dsw-alias-bg-layer-1); stroke:var(--dsw-alias-border-l2); stroke-width:3; }
-.th-thumb-avatar { fill:color-mix(in srgb, var(--dsw-alias-brand-primary) 30%, var(--dsw-alias-bg-layer-2)); }
-.th-thumb-label { fill:var(--dsw-alias-label-primary); font-size:18px; font-family:inherit; }
-.th-thumb-emoji { font-size:32px; font-family:inherit; }
+.th-thumb-minis { position:absolute; inset:0; display:flex; flex-wrap:wrap; align-content:flex-start; justify-content:center; gap:6px; padding:6px; overflow:hidden; }
+.th-thumb-mini { flex:0 0 auto; width:52px; height:44px; box-sizing:border-box; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; border:1px solid var(--dsw-alias-border-l2); border-radius:8px; background:var(--dsw-alias-bg-layer-1); padding:2px; overflow:hidden; }
+.th-thumb-mini-icon { font-size:15px; line-height:1.1; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.th-thumb-mini-name { font-size:9px; line-height:1.2; color:var(--dsw-alias-label-primary); max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .th-thumb-meta { font-size:10px; color:var(--dsw-alias-label-secondary); margin-top:7px; }
 .th-thumb-empty { display:flex; align-items:center; justify-content:center; height:100%; font-size:11px; color:var(--dsw-alias-label-secondary); opacity:.7; }
 .th-bar { display:flex; align-items:center; gap:10px; padding:10px 16px; border-bottom:1px solid var(--dsw-alias-border-l1); background:var(--dsw-alias-bg-layer-1); flex:0 0 auto; z-index:5; flex-wrap:wrap; }
@@ -449,6 +449,27 @@
 .th-side-row { display:flex; align-items:center; gap:8px; }
 .th-side-row .th-name { font-size:12px; }
 .th-side-msg { margin-top:6px; font-size:10.5px; color:var(--dsw-alias-label-secondary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* 独立设置页 */
+.th-settings { display:flex; flex-direction:column; width:100%; height:100%; min-height:0; background:var(--dsw-alias-bg-base); color:var(--dsw-alias-label-primary); font-family:inherit; }
+.th-settings-head { display:flex; align-items:center; gap:12px; padding:12px 18px; border-bottom:1px solid var(--dsw-alias-border-l1); background:var(--dsw-alias-bg-layer-1); flex:0 0 auto; }
+.th-settings-head .th-title { font-size:15px; font-weight:650; }
+.th-settings-body { flex:1 1 auto; min-height:0; display:flex; overflow:hidden; }
+.th-settings-rail { flex:0 0 190px; display:flex; flex-direction:column; gap:4px; padding:14px 10px; border-right:1px solid var(--dsw-alias-border-l1); background:var(--dsw-alias-bg-layer-1); overflow:auto; }
+.th-settings-tab { appearance:none; border:0; background:transparent; color:var(--dsw-alias-label-secondary); text-align:left; padding:9px 12px; border-radius:8px; font-size:12.5px; cursor:pointer; transition:background .16s ease, color .16s ease; }
+.th-settings-tab:hover { background:var(--dsw-alias-interactive-bg-hover); }
+.th-settings-tab.on { background:color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent); color:var(--dsw-alias-brand-primary); font-weight:650; }
+.th-settings-content { flex:1 1 auto; min-width:0; overflow:auto; padding:18px 22px; }
+.th-settings-title { margin:0 0 14px; font-size:16px; }
+.th-settings-pane { display:flex; flex-direction:column; gap:14px; }
+.th-preset-head { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.th-preset-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:12px; align-content:start; }
+.th-preset-card { border:1px solid var(--dsw-alias-border-l2); border-radius:12px; background:var(--dsw-alias-bg-layer-1); padding:12px; display:flex; flex-direction:column; gap:8px; transition:border-color .16s ease; }
+.th-preset-card:hover { border-color:var(--dsw-alias-brand-primary); }
+.th-preset-card-head { display:flex; align-items:center; gap:8px; }
+.th-preset-title { flex:1 1 auto; font-size:13px; font-weight:650; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.th-preset-actions { display:flex; gap:6px; flex:0 0 auto; }
+.th-preset-actions .th-btn { padding:4px 9px; font-size:11px; }
+.th-preset-preview { font-size:11.5px; color:var(--dsw-alias-label-secondary); line-height:1.5; white-space:pre-wrap; word-break:break-word; max-height:96px; overflow:hidden; background:var(--dsw-alias-bg-base); border-radius:8px; padding:8px 10px; }
       `
 
       function useStyles() {
@@ -667,60 +688,92 @@
         )
       }
 
-      /** 全局设置弹窗：配置预设的 Agent 设定、职责边界、保存/恢复进度提示词与其它设置。 */
-      function SettingsModal({ t, lang, onClose, onSave }) {
-        const [data, setData] = useState({ presets: { identity: [], duties: [], savePrompt: [], restorePrompt: [] }, settings: {} })
-        const [tab, setTab] = useState('presets')
-        useEffect(() => { api('/settings').then(setData).catch(() => {}) }, [])
-        const setPreset = (key, value) => {
-          const lines = String(value || '').split(/\n---\n/u).map((s) => s.trim()).filter(Boolean)
-          setData((d) => ({ ...d, presets: { ...d.presets, [key]: lines } }))
+      /** 预设卡片：显示名称+内容预览，可编辑、删除。 */
+      function PresetCard({ item, t, onChange, onDelete }) {
+        const [editing, setEditing] = useState(false)
+        return h('div', { className: 'th-preset-card' },
+          h('div', { className: 'th-preset-card-head' },
+            editing
+              ? h('input', {
+                  className: 'th-input', value: item.label || '', placeholder: t('presetName'),
+                  onChange: (e) => onChange({ ...item, label: e.target.value }),
+                })
+              : h('span', { className: 'th-preset-title', title: item.label }, item.label || t('unnamedPreset')),
+            h('div', { className: 'th-preset-actions' },
+              h('button', { className: 'th-btn', onClick: () => setEditing((v) => !v) }, editing ? t('done') : t('editPreset')),
+              h('button', { className: 'th-btn danger', onClick: onDelete }, t('delete')),
+            ),
+          ),
+          editing
+            ? h('textarea', {
+                className: 'th-textarea', value: item.value || '', placeholder: t('presetContent'),
+                style: { minHeight: 120 }, onChange: (e) => onChange({ ...item, value: e.target.value }),
+              })
+            : h('div', { className: 'th-preset-preview' }, item.value || t('empty')),
+        )
+      }
+
+      /** 某个分类下的预设列表管理：新建预设按钮 + 卡片网格。 */
+      function PresetManager({ items, t, onChange, hint }) {
+        const list = Array.isArray(items) ? items : []
+        const add = () => onChange([...list, { label: `${t('newPreset')} ${list.length + 1}`, value: '' }])
+        const update = (i, item) => onChange(list.map((x, j) => (j === i ? item : x)))
+        const remove = (i) => onChange(list.filter((_, j) => j !== i))
+        return h('div', { className: 'th-settings-pane' },
+          h('div', { className: 'th-preset-head' },
+            h('div', { className: 'th-hint', style: { margin: 0 } }, hint || t('presetHint')),
+            h('button', { className: 'th-btn primary', onClick: add }, `+ ${t('newPreset')}`),
+          ),
+          list.length === 0
+            ? h('div', { className: 'th-muted' }, t('noPresets'))
+            : h('div', { className: 'th-preset-grid' },
+                list.map((p, i) => h(PresetCard, {
+                  key: i, item: p, t, onChange: (next) => update(i, next), onDelete: () => remove(i),
+                })),
+              ),
+        )
+      }
+
+      /** 独立设置页：由首页的设置按钮切换进入；标签页分类 + 预设卡片管理。 */
+      function SettingsView({ t, onBack, onSaved }) {
+        const [data, setData] = useState(null)
+        const [tab, setTab] = useState('identity')
+        useEffect(() => { api('/settings').then(setData).catch(() => setData({ presets: {}, settings: {} })) }, [])
+        const cats = [
+          { key: 'identity', label: t('presetIdentity'), hint: t('presetHintIdentity') },
+          { key: 'duties', label: t('presetDuties'), hint: t('presetHintDuties') },
+          { key: 'savePrompt', label: t('presetSave'), hint: t('presetHintSave') },
+          { key: 'restorePrompt', label: t('presetRestore'), hint: t('presetHintRestore') },
+          { key: 'other', label: t('otherTab') },
+        ]
+        const current = cats.find((c) => c.key === tab)
+        const setList = (key, list) => setData((d) => ({ ...d, presets: { ...(d?.presets || {}), [key]: list } }))
+        const save = async () => {
+          if (!data) return
+          try { await api('/settings', { method: 'POST', body: data }); onSaved?.() }
+          catch (e) { console.warn('[team-hub] save settings failed:', e?.message) }
         }
-        const presetText = (key) => (data.presets?.[key] || []).map((p) => p.value ?? p).join('\n---\n')
-        const field = (label, control) => h('div', { className: 'th-field' }, h('label', null, label), control)
-        return h('div', { className: 'th-overlay', onPointerDown: (e) => { if (e.target === e.currentTarget) onClose() } },
-          h('div', { className: 'th-modal th-form' },
-            h('div', { className: 'th-form-head' },
-              h('h3', null, t('settings')),
-              h('button', { className: 'th-x', onClick: onClose }, '×'),
+        return h('div', { className: 'th-settings' },
+          h('div', { className: 'th-settings-head' },
+            h('button', { className: 'th-btn', onClick: onBack }, `◀ ${t('backToHome')}`),
+            h('span', { className: 'th-title' }, '⚙ ', t('settings')),
+            h('span', { className: 'th-spacer' }),
+            h('button', { className: 'th-btn primary', onClick: save }, t('save')),
+          ),
+          h('div', { className: 'th-settings-body' },
+            h('div', { className: 'th-settings-rail' },
+              cats.map((c) => h('button', {
+                key: c.key, className: `th-settings-tab ${tab === c.key ? 'on' : ''}`, onClick: () => setTab(c.key),
+              }, c.label)),
             ),
-            h('div', { className: 'th-tabs' },
-              h('button', { className: `th-tab ${tab === 'presets' ? 'on' : ''}`, onClick: () => setTab('presets') }, t('presetTab')),
-              h('button', { className: `th-tab ${tab === 'other' ? 'on' : ''}`, onClick: () => setTab('other') }, t('otherTab')),
-            ),
-            h('div', { className: 'th-form-body' },
-              tab === 'presets'
-                ? h('div', null,
-                    h('div', { className: 'th-hint' }, t('presetHint')),
-                    field(t('presetIdentity'), h('textarea', {
-                      className: 'th-textarea', value: presetText('identity'),
-                      onChange: (e) => setPreset('identity', e.target.value), placeholder: '多条预设用 --- 单独一行分隔',
-                    })),
-                    field(t('presetDuties'), h('textarea', {
-                      className: 'th-textarea', value: presetText('duties'),
-                      onChange: (e) => setPreset('duties', e.target.value),
-                    })),
-                    field(t('presetSave'), h('textarea', {
-                      className: 'th-textarea th-sm', value: presetText('savePrompt'),
-                      onChange: (e) => setPreset('savePrompt', e.target.value),
-                    })),
-                    field(t('presetRestore'), h('textarea', {
-                      className: 'th-textarea th-sm', value: presetText('restorePrompt'),
-                      onChange: (e) => setPreset('restorePrompt', e.target.value),
-                    })),
-                  )
-                : h('div', null,
-                    field(t('settingsOtherHint'), h('div', { className: 'th-hint' }, t('settingsOtherHint'))),
-                  ),
-            ),
-            h('div', { className: 'th-modal-foot' },
-              h('button', { className: 'th-btn', onClick: onClose }, t('cancel')),
-              h('button', {
-                className: 'th-btn primary', onClick: async () => {
-                  await api('/settings', { method: 'POST', body: data })
-                  onSave?.(data); onClose()
-                },
-              }, t('save')),
+            h('div', { className: 'th-settings-content' },
+              h('h3', { className: 'th-settings-title' }, current?.label),
+              tab === 'other'
+                ? h('div', { className: 'th-settings-pane' }, h('div', { className: 'th-hint' }, t('settingsOtherHint')))
+                : h(PresetManager, {
+                    items: data?.presets?.[tab], t, hint: current?.hint,
+                    onChange: (list) => setList(tab, list),
+                  }),
             ),
           ),
         )
@@ -955,25 +1008,13 @@
         if (withCards.length === 0) {
           return h('div', { className: 'th-thumbs' }, h('div', { className: 'th-muted' }, '暂无画布'))
         }
-        // 缩略图里每个 Agent 画成一张小卡片：图标在上、名称在下，均水平居中。
-        const CW = 84, CH = 84, GAP = 10, COLS = 3
-        const thumbSvg = (agents) => {
-          const rows = Math.ceil(agents.length / COLS)
-          const w = Math.min(agents.length, COLS) * (CW + GAP) - GAP
-          const ht = rows * (CH + GAP) - GAP
-          return h('svg', {
-            className: 'th-thumb-svg',
-            viewBox: `0 0 ${Math.max(w, 1)} ${Math.max(ht, 1)}`,
-            preserveAspectRatio: 'xMidYMid meet',
-          }, agents.map((a, i) => {
-            const cx = (i % COLS) * (CW + GAP), cy = Math.floor(i / COLS) * (CH + GAP)
-            return h('g', { key: a.id },
-              h('rect', { className: 'th-thumb-rect', x: cx, y: cy, width: CW, height: CH, rx: 12 }),
-              h('text', { className: 'th-thumb-emoji', x: cx + CW / 2, y: cy + 34, 'text-anchor': 'middle' }, (a.icon || '🤖').slice(0, 4)),
-              h('text', { className: 'th-thumb-label', x: cx + CW / 2, y: cy + 62, 'text-anchor': 'middle' }, (a.name || 'Agent').slice(0, 8)),
-            )
-          }))
-        }
+        // 缩略图里每个 Agent 是一张小卡片：图标在上、名称在下居中；字体/图标小，超长省略不溢出。
+        const thumbMinis = (agents) => h('div', { className: 'th-thumb-minis' },
+          agents.map((a) => h('div', { className: 'th-thumb-mini', title: a.name },
+            h('div', { className: 'th-thumb-mini-icon' }, a.icon || '🤖'),
+            h('div', { className: 'th-thumb-mini-name' }, a.name || 'Agent'),
+          )),
+        )
         return h('div', { className: 'th-thumbs' },
           withCards.map((ws) => {
             const agents = (allBoards?.agents || []).filter((a) => a.workspaceId === ws.workspaceId)
@@ -992,7 +1033,7 @@
               h('div', { className: 'th-thumb-canvas' },
                 agents.length === 0
                   ? h('div', { className: 'th-thumb-empty' }, '空画布')
-                  : thumbSvg(agents),
+                  : thumbMinis(agents),
               ),
               h('div', { className: 'th-thumb-meta' }, `${agents.length} 个 Agent · ${(ws.sessionIds || []).length} 个会话`),
             )
@@ -1076,7 +1117,7 @@
         const [refreshBusy, setRefreshBusy] = useState(false)
         const [boardOpen, setBoardOpen] = useState(false)
         const [logAgent, setLogAgent] = useState(undefined) // undefined=不显示, null=全部, 对象=某 Agent
-        const [settingsOpen, setSettingsOpen] = useState(false)
+        const [view, setView] = useState('list') // 'list' 首页 | 'canvas' 团队画布 | 'settings' 设置页
         const [presets, setPresets] = useState(null)
         const [boardKey, setBoardKey] = useState(0)
         const loadSettings = useCallback(async () => { try { setPresets((await api('/settings'))?.presets) } catch {} }, [])
@@ -1523,6 +1564,14 @@
           return [...seen.values()]
         }, [board, byId])
 
+        // 设置页是独立界面（非弹窗），占据整个面板；从首页/画布的设置按钮切换进入。
+        if (view === 'settings') {
+          return h(SettingsView, {
+            t, onBack: () => setView('list'),
+            onSaved: () => loadSettings(),
+          })
+        }
+
         return h('div', { className: `th-root ${props.compact ? 'th-compact' : ''}` },
           h('div', { className: 'th-bar' },
             h('span', { className: 'th-title' }, h(HubIcon, { size: 18, active: true }), t('title')),
@@ -1569,8 +1618,8 @@
             !overviewMode && !props.compact ? h('button', { className: `th-btn ${boardOpen ? 'primary' : ''}`, onClick: () => setBoardOpen((v) => !v) }, t('teamBoard')) : null,
             !overviewMode && !props.compact ? h('button', { className: 'th-btn', onClick: () => { refresh(); refreshRemoved() } }, t('refresh')) : null,
             !overviewMode && !props.compact ? h('button', { className: 'th-btn primary', onClick: () => setForm({}) }, t('newAgent')) : null,
-            // 设置按钮在首页与画布都显示。
-            h('button', { className: 'th-btn', title: t('settings'), onClick: () => setSettingsOpen(true) }, `⚙ ${t('settings')}`),
+            // 设置按钮：把界面切换为独立设置页（非弹窗）。
+            h('button', { className: 'th-btn', title: t('settings'), onClick: () => setView('settings') }, `⚙ ${t('settings')}`),
           ),
           overviewMode
             ? h(ThumbnailGrid, {
@@ -1630,7 +1679,6 @@
           composer ? h(Composer, { agent: composer.agent, t, onClose: () => setComposer(null), onSend: (text, mode) => sendMessage(composer.agent, text, mode) }) : null,
           refreshing ? h(RefreshModal, { agent: refreshing, t, busy: refreshBusy, onClose: () => setRefreshing(null), onRun: (p) => runRefresh(refreshing, p) }) : null,
           boardOpen ? h(TeamBoardPanel, { t, agents, refreshKey: boardKey, onClose: () => setBoardOpen(false) }) : null,
-          settingsOpen ? h(SettingsModal, { t, lang, onClose: () => setSettingsOpen(false), onSave: () => loadSettings() }) : null,
           logAgent !== undefined ? h(ToolLogPanel, { t, agent: logAgent, onClose: () => setLogAgent(undefined) }) : null,
         )
       }
@@ -1641,8 +1689,11 @@
           title: '团队中枢', panel: '团队画布', workspaceAction: '在团队中枢打开', refresh: '刷新', newAgent: '新建 Agent',
           boundWorkspace: '已绑定工作区', globalWorkspace: '全局视图（未绑定工作区）',
           basicTab: '基本设定', refreshTab: '进度提示词', permTab: '权限边界', sessionTab: '会话设置',
-          settings: '设置', presetTab: '预设管理', otherTab: '其它', presetHint: '在这里集中管理预设，多个预设用单独一行 --- 分隔。新建/编辑 Agent 时可在下拉框选择并二次编辑。',
-          presetIdentity: '身份设定预设', presetDuties: '职责边界预设', presetSave: '保存进度提示词预设', presetRestore: '恢复进度提示词预设', settingsOtherHint: '其它设置（预留）',
+          settings: '设置', presetTab: '预设管理', otherTab: '其它', presetHint: '每个预设是一张卡片，可新建、编辑、删除；新建/编辑 Agent 时可在下拉框选择并二次编辑。',
+          presetIdentity: '身份设定', presetDuties: '职责边界', presetSave: '保存进度提示词', presetRestore: '恢复进度提示词', settingsOtherHint: '其它设置（预留）。',
+          backToHome: '返回首页', newPreset: '新建预设', editPreset: '编辑', done: '完成', delete: '删除',
+          presetName: '预设名称', presetContent: '预设内容', unnamedPreset: '未命名预设', empty: '（空）', noPresets: '暂无预设，点「新建预设」添加。',
+          presetHintIdentity: 'Agent 的身份设定预设。', presetHintDuties: 'Agent 的职责边界预设。', presetHintSave: '刷新实例时保存进度用的提示词预设。', presetHintRestore: '刷新实例时恢复进度用的提示词预设。',
           noPanels: '暂无看板内容。Agent 可通过 team_hub_submit_panel 工具提交。',
           editAgent: '编辑 Agent', icon: '图标', name: '名称', identity: '身份设定',
           duties: '职责边界', newAgentHint: '将在此工作区创建卡片，再点「实例化」建会话', noWorkspace: '未检测到工作区',
@@ -1666,8 +1717,11 @@
           title: 'Team Hub', panel: 'Team canvas', workspaceAction: 'Open in Team Hub', refresh: 'Refresh', newAgent: 'New agent',
           boundWorkspace: 'Bound workspace', globalWorkspace: 'Global view (no workspace)',
           basicTab: 'Basic', refreshTab: 'Progress prompts', permTab: 'Permissions', sessionTab: 'Session',
-          settings: 'Settings', presetTab: 'Presets', otherTab: 'Other', presetHint: 'Manage presets here; separate multiple entries with a line containing only ---. Pick one in the agent form dropdown and edit it further.',
-          presetIdentity: 'Identity presets', presetDuties: 'Responsibility presets', presetSave: 'Save-progress presets', presetRestore: 'Restore-progress presets', settingsOtherHint: 'Other settings (reserved)',
+          settings: 'Settings', presetTab: 'Presets', otherTab: 'Other', presetHint: 'Each preset is a card you can create, edit and delete; pick one in the agent form dropdown and edit it further.',
+          presetIdentity: 'Identity', presetDuties: 'Responsibilities', presetSave: 'Save-progress prompt', presetRestore: 'Restore-progress prompt', settingsOtherHint: 'Other settings (reserved).',
+          backToHome: 'Back to home', newPreset: 'New preset', editPreset: 'Edit', done: 'Done', delete: 'Delete',
+          presetName: 'Preset name', presetContent: 'Preset content', unnamedPreset: 'Untitled preset', empty: '(empty)', noPresets: 'No presets yet. Click "New preset" to add one.',
+          presetHintIdentity: 'Identity presets for agents.', presetHintDuties: 'Responsibility presets for agents.', presetHintSave: 'Save-progress prompts used when refreshing an instance.', presetHintRestore: 'Restore-progress prompts used when refreshing an instance.',
           noPanels: 'No panel content yet. Agents can submit via team_hub_submit_panel.',
           editAgent: 'Edit agent', icon: 'Icon', name: 'Name', identity: 'Identity',
           duties: 'Responsibilities', newAgentHint: 'Card will be created here; click Instantiate to bind a session',
