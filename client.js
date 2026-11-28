@@ -236,25 +236,61 @@
         return catalog
       }
 
-      function useRemoteNotices(ctx) {
+      /**
+       * 审批/提问的 Remote 事件监听器。
+       * - mirror（默认）：只读镜像，把 next() 交还原生审批 UI；标签给出「跳到会话审批」。
+       * - takeover / mirrorTakeover：本面板接管审批（返回未决 Promise，由卡片按钮 resolve），原生 UI 不再弹框。
+       * modeRef 让监听器读到最新设置而不必反复重注册。
+       */
+      // 审批接管 resolver 放在工厂闭包层：主面板与右侧栏画布会各挂载一个 TeamHubPage，
+      // 接管 waterfall 的实例与显示卡片的实例可能不是同一个，必须共享这张表。
+      const approvalResolvers = new Map()
+      function useRemoteNotices(ctx, modeRef) {
         const [notices, setNotices] = useState({})
+        const resolvers = { current: approvalResolvers }
         useEffect(() => {
           if (!ctx?.remote?.$on) return
+          const sidOf = (payload) => payload?.agent?.session?.id
           const push = (kind, payload) => {
-            const sid = payload?.agent?.session?.id
+            const sid = sidOf(payload)
             if (!sid) return
             const text = kind === 'approval'
               ? `审批请求：${payload.toolName || ''}${payload.reason ? ` — ${payload.reason}` : ''}`
               : `提问：${(payload.questions || []).map((q) => q.question || q.title || '').join(' / ')}`
             setNotices((m) => ({ ...m, [sid]: [...(m[sid] || []), { kind, text, ts: Date.now() }].slice(-8) }))
           }
+          // 审批展示由 Host 写入的 approval panel 负责（含自动移除）；这里只在 takeover/mirrorTakeover 模式接管 waterfall。
+          const onApproval = (request, next) => {
+            const sid = sidOf(request)
+            const mode = modeRef?.current || 'mirror'
+            if (!sid || (mode !== 'takeover' && mode !== 'mirrorTakeover')) return next()
+            return new Promise((resolve) => {
+              let done = false
+              const settle = (outcome) => {
+                if (done) return
+                done = true
+                resolvers.current.delete(sid)
+                resolve(outcome)
+              }
+              resolvers.current.set(sid, settle)
+              // Host 侧请求被取消（审批超时/请求方中断）时，放行 waterfall，避免永久挂起。
+              if (request.signal) {
+                if (request.signal.aborted) settle('cancelled')
+                else request.signal.addEventListener('abort', () => settle('cancelled'), { once: true })
+              }
+            })
+          }
           try {
-            const offA = ctx.remote.$on('approval/request', (p) => push('approval', p))
-            const offQ = ctx.remote.$on('user-questions/request', (p) => push('question', p))
+            const offA = ctx.remote.$on('approval/request', onApproval)
+            const offQ = ctx.remote.$on('user-questions/request', (p, next) => { push('question', p); return next() })
             return () => { offA?.(); offQ?.() }
           } catch (err) { console.warn('[team-hub] remote notices:', err?.message) }
         }, [ctx])
-        return notices
+        const judgeApproval = useCallback((sid, outcome) => {
+          const r = resolvers.current.get(sid)
+          if (r) r(outcome)
+        }, [])
+        return { notices, judgeApproval }
       }
 
       /* ----------------------------------------------------------- 图标 */
@@ -351,11 +387,25 @@
 .th-card-unread, .th-card-unread * { cursor:default !important; }
 .th-unread-item, .th-unread-dismiss { cursor:pointer !important; }
 /* Agent 卡片右侧外部：即时信息区（最新一条覆盖旧内容） */
-.th-card-spot { position:absolute; left:calc(100% + 10px); top:0; width:190px; max-height:170px; display:flex; flex-direction:column; background:var(--dsw-alias-bg-layer-1); border:1px solid var(--dsw-alias-state-warn-primary); border-radius:10px; box-shadow:0 4px 14px rgba(0,0,0,.16); overflow:hidden; cursor:default; animation:th-pop .28s ease both; }
-.th-spot-title { flex:0 0 auto; display:flex; align-items:center; gap:5px; padding:5px 8px; font-size:10px; font-weight:700; color:var(--dsw-alias-state-warn-primary); background:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 10%, transparent); border-bottom:1px solid var(--dsw-alias-border-l1); }
-.th-spot-body { flex:1 1 auto; min-height:0; overflow:hidden; background:var(--dsw-alias-bg-layer-2); }
+.th-card-spot { position:absolute; left:calc(100% + 10px); top:0; width:210px; max-height:230px; display:flex; flex-direction:column; background:var(--dsw-alias-bg-layer-1); border:1px solid var(--dsw-alias-state-warn-primary); border-radius:10px; box-shadow:0 4px 14px rgba(0,0,0,.16); overflow:hidden; cursor:default; animation:th-pop .28s ease both; }
+.th-spot-tabs { flex:0 0 auto; display:flex; gap:2px; padding:4px; border-bottom:1px solid var(--dsw-alias-border-l1); background:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 8%, transparent); overflow-x:auto; }
+.th-spot-tab { appearance:none; flex:0 0 auto; border:0; border-radius:6px; padding:3px 8px; font-size:10px; font-weight:700; color:var(--dsw-alias-label-secondary); background:transparent; font-family:inherit; }
+.th-spot-tab.on { color:var(--dsw-alias-bg-base); background:var(--dsw-alias-state-warn-primary); }
+.th-spot-content { flex:1 1 auto; min-height:0; overflow-y:auto; }
+.th-spot-body { height:150px; overflow:hidden; background:var(--dsw-alias-bg-layer-2); }
 .th-spot-frame { width:100%; height:100%; border:0; display:block; background:#fff; }
+.th-spot-q { padding:7px 9px; display:flex; flex-direction:column; gap:6px; }
+.th-spot-qitem { padding:5px 0; border-bottom:1px solid var(--dsw-alias-border-l1); }
+.th-spot-qheader { font-size:9px; font-weight:700; color:var(--dsw-alias-label-secondary); }
+.th-spot-question { font-size:11px; font-weight:600; color:var(--dsw-alias-label-primary); line-height:1.4; }
+.th-spot-detail { font-size:10px; color:var(--dsw-alias-label-secondary); line-height:1.4; white-space:pre-wrap; word-break:break-word; }
+.th-spot-option { display:flex; align-items:flex-start; gap:5px; font-size:10.5px; color:var(--dsw-alias-label-primary); cursor:pointer !important; padding:2px 0; line-height:1.35; }
+.th-spot-actions { display:flex; gap:5px; flex-wrap:wrap; margin-top:4px; }
+.th-spot-actions .th-btn { flex:1 1 auto; min-width:64px; }
+.th-spot-empty { padding:14px; text-align:center; font-size:10px; color:var(--dsw-alias-label-secondary); }
 .th-card-spot, .th-card-spot * { cursor:default !important; }
+.th-spot-tab, .th-spot-option, .th-spot-actions .th-btn, .th-card-spot input, .th-card-spot textarea { cursor:pointer !important; }
+.th-card-spot input, .th-card-spot textarea { cursor:text !important; }
 .th-card { position:relative; width:236px; border:1px solid var(--dsw-alias-border-l2); border-radius:14px; background:var(--dsw-alias-bg-layer-1); box-shadow:0 6px 22px rgba(0,0,0,.14); overflow:hidden; transition:box-shadow .18s ease, border-color .18s ease; }
 .th-card:hover { box-shadow:0 10px 32px rgba(0,0,0,.22); border-color:var(--dsw-alias-brand-primary); }
 /* 当前会话对应的 Agent 卡片：加粗高亮边框 + 外发光，突出显示 */
@@ -428,10 +478,26 @@
 .th-composer .th-send { width:38px; height:38px; border-radius:50%; border:0; background:var(--dsw-alias-button-primary-fill); color:var(--dsw-alias-bg-base); cursor:pointer; font-size:15px; flex:0 0 auto; transition:transform .16s ease, opacity .16s ease; }
 .th-composer .th-send:hover { transform:scale(1.06); }
 .th-composer .th-send:disabled { opacity:.4; cursor:not-allowed; }
-.th-send-modes { display:flex; gap:8px; }
-.th-send-mode { flex:1 1 0; appearance:none; border:1px solid var(--dsw-alias-border-l2); background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-secondary); border-radius:8px; padding:7px 10px; font-size:12px; cursor:pointer; transition:all .16s ease; }
-.th-send-mode:hover { border-color:var(--dsw-alias-brand-primary); }
-.th-send-mode.on { color:var(--dsw-alias-brand-primary); border-color:var(--dsw-alias-brand-primary); background:color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, var(--dsw-alias-bg-layer-2)); font-weight:600; }
+/* 发消息弹窗：两种不同样式/颜色的发送按钮（排队=稳重蓝，插话=醒目橙） */
+.th-composer-modal { width:min(540px, 94vw); }
+.th-composer-head { display:flex; align-items:center; gap:10px; margin-bottom:10px; }
+.th-composer-head h3 { margin:0; flex:1 1 auto; font-size:15px; font-weight:650; }
+.th-composer-avatar { font-size:22px; line-height:1; }
+.th-composer-input { width:100%; resize:vertical; min-height:96px; max-height:280px; border-radius:10px; padding:11px 13px; background:var(--dsw-alias-bg-layer-2); border:1px solid var(--dsw-alias-border-l2); color:var(--dsw-alias-label-primary); font-size:12.5px; font-family:inherit; outline:none; transition:border-color .16s ease; }
+.th-composer-input:focus { border-color:var(--dsw-alias-brand-primary); }
+.th-composer-actions { display:flex; gap:10px; margin-top:12px; }
+.th-send-btn { flex:1 1 0; display:flex; align-items:center; justify-content:center; gap:7px; appearance:none; border-radius:9px; padding:10px 12px; font-size:12.5px; font-weight:650; font-family:inherit; cursor:pointer; transition:transform .16s ease, box-shadow .16s ease, opacity .16s ease; }
+.th-send-btn:hover:not(:disabled) { transform:translateY(-1px); }
+.th-send-btn:disabled { opacity:.45; cursor:not-allowed; }
+.th-send-btn.preferred { box-shadow:0 0 0 2px color-mix(in srgb, currentColor 35%, transparent); }
+.th-send-queue { border:1px solid var(--dsw-alias-brand-primary); background:color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, var(--dsw-alias-bg-layer-2)); color:var(--dsw-alias-brand-primary); }
+.th-send-steer { border:1px solid var(--dsw-alias-state-warn-primary); background:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 12%, var(--dsw-alias-bg-layer-2)); color:var(--dsw-alias-state-warn-primary); }
+.th-send-ico { font-size:14px; line-height:1; }
+.th-send-def { font-size:9px; padding:1px 5px; border-radius:5px; background:currentColor; color:var(--dsw-alias-bg-base); opacity:.75; }
+.th-setting-block { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:16px; padding-top:14px; border-top:1px solid var(--dsw-alias-border-l1); }
+.th-setting-block .th-field-label { flex:0 0 100%; font-size:12px; font-weight:650; color:var(--dsw-alias-label-primary); }
+.th-setting-block .th-hint { flex:0 0 100%; margin:0; }
+.th-field-label { font-size:12px; font-weight:650; color:var(--dsw-alias-label-primary); }
 /* 工具日志面板仍用 th-log-* 样式；协作动态面板已移除 */
 @keyframes th-slide { from{opacity:0; transform:translateX(10px)} to{opacity:1; transform:none} }
 /* 团队看板独立界面（整屏） */
@@ -587,7 +653,101 @@
         )
       }
 
-      function AgentCard({ agent, feed, notices, statusMap, active, unreadPanels, cardSpot, onPanelClick, onPanelDismiss, onDragStart, onMessage, onOpen, onEdit, onRemove, onStatus, onInstantiate, onRefresh, onLogs }) {
+      /**
+       * Agent 卡片右侧即时信息区：多标签。
+       * - content：文本/Markdown 等展示型共用一个标签，新提交覆盖旧的；
+       * - question：Agent 提交的问题（选项/输入框），回答后调用 onAnswer 移除本标签；
+       * - approval：检测到的系统审批，按模式只读镜像 / 在此审批 / 跳转原生。
+       */
+      function SpotCard({ tabs, approvalMode, onAnswer, onDismiss, onJudge, onJump }) {
+        const list = tabs || []
+        const [activeKey, setActiveKey] = useState(null)
+        const [draft, setDraft] = useState({})
+        const cur = list.find((t) => t.key === activeKey) || list[0] || null
+        const effectiveKey = cur?.key || null
+        const selected = list.find((t) => t.key === effectiveKey) || list[0] || null
+        const setDraftFor = (qid, patch) => setDraft((d) => ({ ...d, [qid]: { ...(d[qid] || {}), ...patch } }))
+        const submitQuestion = () => {
+          if (!selected || selected.kind !== 'question') return
+          const answers = (selected.panel.questions || []).map((q) => {
+            const v = draft[q.id] || {}
+            return { id: q.id, selected: Array.isArray(v.selected) ? v.selected : (v.selected ? [v.selected] : []), custom: v.custom || '' }
+          })
+          onAnswer?.(selected.panel, answers)
+        }
+        const canTakeover = approvalMode === 'takeover' || approvalMode === 'mirrorTakeover'
+        return h('div', { className: 'th-card-spot', title: '即时信息' },
+          h('div', { className: 'th-spot-tabs' },
+            list.map((tab) => h('button', {
+              key: tab.key,
+              className: `th-spot-tab ${selected?.key === tab.key ? 'on' : ''}`,
+              onClick: () => setActiveKey(tab.key),
+            }, ({ content: '内容', question: '❓', approval: '🔒' })[tab.kind] || tab.kind)),
+          ),
+          selected ? h('div', { className: 'th-spot-content' },
+            selected.kind === 'approval'
+              ? h('div', { className: 'th-spot-q' },
+                  h('div', { className: 'th-spot-question' }, (selected.panel.questions || [])[0]?.question || '审批请求'),
+                  (selected.panel.questions || [])[0]?.detail
+                    ? h('div', { className: 'th-spot-detail' }, selected.panel.questions[0].detail) : null,
+                  h('div', { className: 'th-spot-actions' },
+                    h('button', { className: 'th-btn', onClick: () => onJump?.() }, '跳到会话审批'),
+                    canTakeover ? h('button', {
+                      className: 'th-btn primary', onClick: () => onJudge?.('allowed-once'),
+                    }, '允许') : null,
+                    canTakeover ? h('button', {
+                      className: 'th-btn danger', onClick: () => onJudge?.('rejected'),
+                    }, '拒绝') : null,
+                  ),
+                )
+              : selected.kind === 'question'
+                ? h('div', { className: 'th-spot-q' },
+                    (selected.panel.questions || []).map((q) => h('div', { key: q.id, className: 'th-spot-qitem' },
+                      q.header ? h('div', { className: 'th-spot-qheader' }, q.header) : null,
+                      h('div', { className: 'th-spot-question' }, q.question),
+                      q.detail ? h('div', { className: 'th-spot-detail' }, q.detail) : null,
+                      (q.options || []).map((o) => h('label', { key: o.label, className: 'th-spot-option' },
+                        h('input', {
+                          type: q.multiSelect ? 'checkbox' : 'radio',
+                          name: 'thq-' + selected.panel.id + '-' + q.id,
+                          checked: q.multiSelect
+                            ? ((draft[q.id]?.selected || []).includes(o.label))
+                            : (draft[q.id]?.selected === o.label),
+                          onChange: () => {
+                            const v = draft[q.id] || {}
+                            if (q.multiSelect) {
+                              const cur = v.selected || []
+                              setDraftFor(q.id, { selected: cur.includes(o.label) ? cur.filter((x) => x !== o.label) : [...cur, o.label] })
+                            } else setDraftFor(q.id, { selected: o.label })
+                          },
+                        }),
+                        h('span', null, o.label + (o.description ? ` — ${o.description}` : '')),
+                      )),
+                      q.input ? h('textarea', {
+                        className: 'th-textarea th-sm', placeholder: '输入回答…',
+                        value: draft[q.id]?.custom || '',
+                        onChange: (e) => setDraftFor(q.id, { custom: e.target.value }),
+                        style: { minHeight: 48 },
+                      }) : null,
+                    )),
+                    h('div', { className: 'th-spot-actions' },
+                      h('button', { className: 'th-btn primary', onClick: submitQuestion }, '提交回答'),
+                      h('button', { className: 'th-btn', onClick: () => onDismiss?.(selected.panel) }, '跳过'),
+                    ),
+                  )
+                : h('div', { className: 'th-spot-body' },
+                    h('iframe', {
+                      className: 'th-spot-frame', sandbox: 'allow-scripts', title: selected.panel.title || '即时信息',
+                      srcDoc: WRAP_HTML(selected.panel.template === 'custom'
+                        ? (selected.panel.renderCode || `<pre>${escapeHtml(selected.panel.content || '')}</pre>`)
+                        : renderPanelBody(selected.panel)),
+                    }),
+                  ),
+          ) : h('div', { className: 'th-spot-empty' }, '暂无内容'),
+        )
+      }
+
+      function AgentCard({ agent, feed, notices, statusMap, active, unreadPanels, cardSpot, approvalMode, onSpotAnswer, onSpotDismiss, onJudge, onJumpApproval, onPanelClick, onPanelDismiss, onDragStart, onMessage, onOpen, onEdit, onRemove, onStatus, onInstantiate, onRefresh, onLogs }) {
         const status = effectiveStatus(agent, statusMap)
         const sid = agent.sessionId
         const extra = sid ? (notices[sid] || []) : []
@@ -652,19 +812,14 @@
                 ),
               )
             : null,
-          // 卡片右侧外部：Agent 即时信息区（location='agentCard' 的最新提交，覆盖式展示）。
-          cardSpot
-            ? h('div', { className: 'th-card-spot', title: cardSpot.title || '即时信息' },
-                h('div', { className: 'th-spot-title' }, `⚡ ${cardSpot.title || '即时信息'}`),
-                h('div', { className: 'th-spot-body' },
-                  h('iframe', {
-                    className: 'th-spot-frame', sandbox: 'allow-scripts', title: cardSpot.title || '即时信息',
-                    srcDoc: WRAP_HTML(cardSpot.template === 'custom'
-                      ? (cardSpot.renderCode || `<pre>${escapeHtml(cardSpot.content || '')}</pre>`)
-                      : renderPanelBody(cardSpot)),
-                  }),
-                ),
-              )
+          // 卡片右侧外部：Agent 即时信息区（多标签：内容覆盖页 + question 页 + approval 页）。
+          cardSpot && cardSpot.length
+            ? h(SpotCard, {
+                tabs: cardSpot, approvalMode,
+                onAnswer: onSpotAnswer, onDismiss: onSpotDismiss,
+                onJudge: (outcome) => { onJudge?.(outcome); const at = (cardSpot || []).find((t) => t.kind === 'approval'); if (at) onSpotDismiss?.(at.panel) },
+                onJump: onJumpApproval,
+              })
             : null,
         )
       }
@@ -831,7 +986,7 @@
       }
 
       /** 独立设置页（全局设置）：标签页分类；目前只有「预设」一个标签，四类预设在其中分组展示。改动即自动保存。 */
-      function SettingsView({ t, onBack, notify }) {
+      function SettingsView({ t, onBack, notify, onSettingsChanged }) {
         const [data, setData] = useState(null)
         const [tab, setTab] = useState('presets')
         const [initDraft, setInitDraft] = useState(null)
@@ -873,14 +1028,18 @@
           persist()       // 防抖写盘
         }
         // 通用设置里的实例化首句模板：编辑即写盘并刷新 initText 使用的缓存。
-        const setInitTemplate = (value) => {
-          setInitDraft(value)
-          initTemplate = value
+        const setSetting = (key, value) => {
           const next = { ...(dataRef.current || { presets: {}, settings: {} }),
-            settings: { ...(dataRef.current?.settings || {}), initPromptTemplate: value } }
+            settings: { ...(dataRef.current?.settings || {}), [key]: value } }
           dataRef.current = next
           setData(next)
           persist()
+          onSettingsChanged?.(next.settings)
+        }
+        const setInitTemplate = (value) => {
+          setInitDraft(value)
+          initTemplate = value
+          setSetting('initPromptTemplate', value)
         }
         return h('div', { className: 'th-settings' },
           h('div', { className: 'th-settings-head' },
@@ -927,6 +1086,24 @@
                           h('button', {
                             className: 'th-btn', onClick: () => setInitTemplate(DEFAULT_INIT_TEMPLATE),
                           }, t('resetDefault')),
+                          h('div', { className: 'th-setting-block' },
+                            h('div', { className: 'th-field-label' }, t('sendDefaultMode')),
+                            h('div', { className: 'th-hint' }, t('sendDefaultModeHint')),
+                            [['queue', t('sendQueue')], ['steer', t('sendSteer')]].map(([v, label]) => h('button', {
+                              key: v,
+                              className: `th-btn ${(data?.settings?.sendDefaultMode || 'queue') === v ? 'primary' : ''}`,
+                              onClick: () => setSetting('sendDefaultMode', v),
+                            }, label)),
+                          ),
+                          h('div', { className: 'th-setting-block' },
+                            h('div', { className: 'th-field-label' }, t('approvalMode')),
+                            h('div', { className: 'th-hint' }, t('approvalModeHint')),
+                            [['mirror', t('approvalMirror')], ['takeover', t('approvalTakeover')], ['mirrorTakeover', t('approvalMirrorTakeover')]].map(([v, label]) => h('button', {
+                              key: v,
+                              className: `th-btn ${(data?.settings?.approvalMode || 'mirror') === v ? 'primary' : ''}`,
+                              onClick: () => setSetting('approvalMode', v),
+                            }, label)),
+                          ),
                         ),
                   ),
             ),
@@ -934,35 +1111,42 @@
         )
       }
 
-      /** 发消息弹窗：单个入口（派任务/消息合并），可选「插话 / 排队」两种投递方式。 */
-      function Composer({ agent, t, onClose, onSend }) {
+      /** 发消息弹窗：两个不同样式的发送按钮（排队 / 插话），默认策略由设置决定，弹窗内点按钮即按该方式发送。 */
+      function Composer({ agent, t, initialMode = 'queue', onClose, onSend }) {
         const [text, setText] = useState('')
-        const [mode, setMode] = useState('queue')
-        const submit = () => { if (text.trim()) onSend(text.trim(), mode) }
+        const [mode, setMode] = useState(initialMode)
+        const submit = (m) => { if (text.trim()) onSend(text.trim(), m) }
         return h('div', { className: 'th-overlay', onPointerDown: (e) => { if (e.target === e.currentTarget) onClose() } },
-          h('div', { className: 'th-modal' },
-            h('h3', null, `${t('sendMessage')} · ${agent.name}`),
+          h('div', { className: 'th-modal th-composer-modal' },
+            h('div', { className: 'th-composer-head' },
+              h('span', { className: 'th-composer-avatar' }, agent.icon || '🤖'),
+              h('h3', null, `${t('sendMessage')} · ${agent.name}`),
+              h('button', { className: 'th-x', onClick: onClose, title: t('cancel') }, '×'),
+            ),
             h('div', { className: 'th-hint', style: { margin: '0 0 10px' } }, t('sendModeHint')),
-            h('div', { className: 'th-send-modes' },
+            h('textarea', {
+              className: 'th-cinput th-composer-input', autoFocus: true, value: text,
+              onChange: (e) => setText(e.target.value),
+              onKeyDown: (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(mode) } },
+              placeholder: '写一条消息或任务…（Enter 按当前策略发送，Shift+Enter 换行）',
+            }),
+            h('div', { className: 'th-composer-actions' },
               h('button', {
-                className: `th-send-mode ${mode === 'queue' ? 'on' : ''}`,
-                onClick: () => setMode('queue'),
-              }, t('sendQueue')),
+                className: `th-send-btn th-send-queue ${mode === 'queue' ? 'preferred' : ''}`,
+                disabled: !text.trim(),
+                title: t('sendQueue') + '（等对方本轮结束再处理）',
+                onClick: () => submit('queue'),
+              }, h('span', { className: 'th-send-ico' }, '🕒'), h('span', null, t('sendQueue')),
+                mode === 'queue' ? h('span', { className: 'th-send-def' }, t('defaultTag')) : null),
               h('button', {
-                className: `th-send-mode ${mode === 'steer' ? 'on' : ''}`,
-                onClick: () => setMode('steer'),
-              }, t('sendSteer')),
+                className: `th-send-btn th-send-steer ${mode === 'steer' ? 'preferred' : ''}`,
+                disabled: !text.trim(),
+                title: t('sendSteer') + '（立即打断插入下一步）',
+                onClick: () => submit('steer'),
+              }, h('span', { className: 'th-send-ico' }, '⚡'), h('span', null, t('sendSteer')),
+                mode === 'steer' ? h('span', { className: 'th-send-def' }, t('defaultTag')) : null),
             ),
-            h('div', { className: 'th-composer', style: { border: 0, padding: '10px 0 0' } },
-              h('textarea', {
-                className: 'th-cinput', autoFocus: true, value: text,
-                onChange: (e) => setText(e.target.value),
-                onKeyDown: (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit() } },
-                placeholder: '写一条消息或任务…',
-              }),
-              h('button', { className: 'th-send', disabled: !text.trim(), onClick: submit }, '➤'),
-            ),
-            h('div', { className: 'th-modal-foot' }, h('button', { className: 'th-btn', onClick: onClose }, t('cancel'))),
+            h('div', { className: 'th-modal-foot' }, h('span', { className: 'th-hint' }, `${t('defaultTag')}：${mode === 'queue' ? t('sendQueue') : t('sendSteer')}（设置页可改；点另一个按钮即临时改用该方式）`)),
           ),
         )
       }
@@ -1586,9 +1770,9 @@
         return selected
       }
 
-      function AgentNode({ agent, ctx, notices, statusMap, active, unreadPanels, cardSpot, onPanelClick, onPanelDismiss, ...handlers }) {
+      function AgentNode({ agent, ctx, notices, statusMap, active, unreadPanels, cardSpot, approvalMode, onSpotAnswer, onSpotDismiss, onJudge, onJumpApproval, onPanelClick, onPanelDismiss, ...handlers }) {
         const feed = useAgentFeed(ctx, agent.sessionId)
-        return h(AgentCard, { agent, feed, notices, statusMap, active, unreadPanels, cardSpot, onPanelClick, onPanelDismiss, ...handlers })
+        return h(AgentCard, { agent, feed, notices, statusMap, active, unreadPanels, cardSpot, approvalMode, onSpotAnswer, onSpotDismiss, onJudge, onJumpApproval, onPanelClick, onPanelDismiss, ...handlers })
       }
 
       function TeamHubPage(props) {
@@ -1631,10 +1815,7 @@
             : (recentWs && sessionByIds ? pickRecentWorkspace([recentWs], sessionByIds) : recentWs))
         const workspaceId = workspace?.workspaceId
         const workspaceTitle = workspace?.title
-        const notices = useRemoteNotices(ctx)
-        const permissionCatalog = usePermissionCatalog(ctx)
-        const lang = String(navigator?.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en'
-
+        // 所有状态必须先声明，再被下面的 hook/回调引用（否则 TDZ 崩溃、侧栏打不开）。
         const [board, setBoard] = useState(null)
         const [removedAgents, setRemovedAgents] = useState([])
         const [archivedIds, setArchivedIds] = useState([])
@@ -1643,13 +1824,33 @@
         const [toast, setToast] = useState('')
         const [form, setForm] = useState(null)
         const [composer, setComposer] = useState(null)
+        const [sendDefault, setSendDefault] = useState('queue')
         const [refreshing, setRefreshing] = useState(null)
         const [logAgent, setLogAgent] = useState(undefined) // undefined=不显示, null=全部, 对象=某 Agent
         const [view, setView] = useState('list') // 'list' 首页 | 'canvas' 团队画布 | 'board' 团队看板 | 'settings' 设置页
         const [presets, setPresets] = useState(null)
+        const [settings, setSettings] = useState({})
         const [boardKey, setBoardKey] = useState(0)
-        const loadSettings = useCallback(async () => { try { setPresets((await api('/settings'))?.presets) } catch {} }, [])
+        const composerRef = useRef(null)
+        useEffect(() => { composerRef.current = composer }, [composer])
+        const loadSettings = useCallback(async () => {
+          try {
+            const d = await api('/settings')
+            setPresets(d?.presets)
+            const s = d?.settings || {}
+            setSettings(s)
+            const m = ['queue', 'steer'].includes(s.sendDefaultMode) ? s.sendDefaultMode : 'queue'
+            setSendDefault(m)
+            const c = composerRef.current
+            if (c && !c.touched) setComposer({ ...c, mode: m })
+          } catch {}
+        }, [])
         useEffect(() => { loadSettings() }, [loadSettings])
+        const approvalModeRef = useRef(settings.approvalMode || 'mirror')
+        useEffect(() => { approvalModeRef.current = settings.approvalMode || 'mirror' }, [settings.approvalMode])
+        const { notices, judgeApproval } = useRemoteNotices(ctx, approvalModeRef)
+        const permissionCatalog = usePermissionCatalog(ctx)
+        const lang = String(navigator?.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en'
         const [pulses, setPulses] = useState([])
         // 侧栏概览：无绑定工作区时展示缩略图，有绑定则直接进入该工作区画布。
         const [overviewMode, setOverviewMode] = useState(initialOverview)
@@ -1699,18 +1900,28 @@
             // 每个 Agent 的未查看看板记录（排除已 seen 的、以及 agentCard 即时信息——它直接显示在卡片上，不进提醒列表）。
             const groups = {}
             const spots = {}
+            const rawSpots = {}
             for (const p of (snap?.panels || [])) {
               const k = p.agentId || 'unknown'
               if (p.location === 'agentCard') {
-                // Host 侧保证同 Agent 只留最新一条；这里仍按 updatedAt 取最大，双保险。
-                const cur = spots[k]
-                if (!cur || (p.updatedAt || p.createdAt || 0) > (cur.updatedAt || cur.createdAt || 0)) spots[k] = p
+                ;(rawSpots[k] || (rawSpots[k] = [])).push(p)
                 continue
               }
               if (seenPanels.has(p.id)) continue
               ;(groups[k] || (groups[k] = [])).push(p)
             }
             for (const k of Object.keys(groups)) groups[k].sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0))
+            // 内容型（plaintext/markdown 等）共享一个"内容"标签，取最新一条；question/approval 各自独立标签。
+            for (const k of Object.keys(rawSpots)) {
+              const list = rawSpots[k].slice().sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0))
+              const tabs = []
+              const content = list.find((p) => ['plaintext', 'markdown', 'html', 'csv', 'list', 'json'].includes(p.contentType))
+              if (content) tabs.push({ key: 'content', kind: 'content', panel: content })
+              for (const p of list) {
+                if (['question', 'approval'].includes(p.contentType)) tabs.push({ key: p.id, kind: p.contentType, panel: p })
+              }
+              spots[k] = tabs
+            }
             setUnreadByAgent(groups)
             setCardSpotByAgent(spots)
           } catch {}
@@ -2141,6 +2352,7 @@
         if (view === 'settings') {
           return h(SettingsView, {
             t, onBack: () => setView('list'), notify,
+            onSettingsChanged: (s) => { setSettings(s || {}); if (s && ['queue', 'steer'].includes(s.sendDefaultMode)) setSendDefault(s.sendDefaultMode) },
           })
         }
         // 团队看板作为独立界面（非弹窗），整屏展示；「团队看板」按钮进入/退出。
@@ -2231,10 +2443,17 @@
                   active: !!(props.compact && sidebarSessionId && a.sessionId === sidebarSessionId),
                   unreadPanels: unreadByAgent[a.id] || [],
                   cardSpot: cardSpotByAgent[a.id] || null,
+                  approvalMode: settings.approvalMode || 'mirror',
+                  onSpotAnswer: (panel, answers) => api('/panel/answer', { method: 'POST', body: { id: panel.id, answers } })
+                    .then(() => refreshAll()).catch((e) => notify(`回答提交失败: ${e.message}`)),
+                  onSpotDismiss: (panel) => api('/panel/dismiss', { method: 'POST', body: { id: panel.id } })
+                    .then(() => refreshAll()).catch((e) => notify(`跳过失败: ${e.message}`)),
+                  onJudge: (outcome) => judgeApproval(a.sessionId, outcome),
+                  onJumpApproval: () => { if (a.sessionId) { openInSplit(a); notify('已跳到会话，请在对话区完成审批') } },
                   onPanelClick: openPanelFromCard,
                   onPanelDismiss: dismissPanelFromCard,
                   onDragStart,
-                  onMessage: (ag) => setComposer({ agent: ag }),
+                  onMessage: (ag) => setComposer({ agent: ag, mode: sendDefault, touched: false }),
                   onOpen: openInSplit,
                   onEdit: (ag) => setForm(ag),
                   onRemove: removeAgent,
@@ -2249,7 +2468,7 @@
           h('div', { className: `th-toast ${toast ? 'show' : ''}` }, toast),
           error ? h('div', { className: 'th-toast show', style: { color: 'var(--dsw-alias-state-error-primary)' } }, error) : null,
           form !== null ? h(AgentForm, { agent: form.id ? form : null, t, lang, catalog: permissionCatalog, presets, workspaceTitle, onClose: () => setForm(null), onSave: saveAgent }) : null,
-          composer ? h(Composer, { agent: composer.agent, t, onClose: () => setComposer(null), onSend: (text, mode) => sendMessage(composer.agent, text, mode) }) : null,
+          composer ? h(Composer, { agent: composer.agent, t, initialMode: composer.mode || sendDefault, onClose: () => setComposer(null), onSend: (text, mode) => sendMessage(composer.agent, text, mode) }) : null,
           refreshing ? h(RefreshModal, { agent: refreshing, t, onClose: () => setRefreshing(null), onRun: (p) => queueManualRefresh(refreshing, p) }) : null,
           logAgent !== undefined ? h(ToolLogPanel, { t, agent: logAgent, onClose: () => setLogAgent(undefined) }) : null,
         )
@@ -2292,6 +2511,9 @@
           canCreateAgent: '允许该 Agent 创建其他 Agent（硬约束）', canCreateAgentHint: '勾选后该 Agent 才可使用 team_hub_create_agent 工具；未勾选将被系统拦截。',
           defaultPermission: '会话默认权限', inheritPermission: '继承宿主默认', defaultPermissionHint: '新建/刷新该 Agent 的会话时，用宿主原生 /permission 命令设为该权限；与输入框权限选项一致。',
           contextLimit: '上下文上限自动刷新 (%)', contextLimitHint: '0 = 不自动刷新。达到该占用百分比且会话空闲时，自动「保存进度→刷新实例→恢复进度」。',
+          defaultTag: '默认', sendDefaultMode: '发消息默认策略', sendDefaultModeHint: '新打开发消息弹窗时默认选中的方式；弹窗里点另一个按钮可临时改用，不改变此默认值。',
+          approvalMode: '审批标签页模式', approvalModeHint: 'Agent 卡片右侧即时信息区如何展示系统审批。',
+          approvalMirror: '只读镜像 + 跳转', approvalTakeover: '由插件接管审批', approvalMirrorTakeover: '镜像 + 可选接管',
         },
         en: {
           title: 'Team Hub', panel: 'Team canvas', workspaceAction: 'Open in Team Hub', refresh: 'Refresh', newAgent: 'New agent',
@@ -2328,6 +2550,9 @@
           canCreateAgent: 'Allow this agent to create other agents (hard constraint)', canCreateAgentHint: 'Only when checked can this agent use the team_hub_create_agent tool; otherwise it is blocked by the system.',
           defaultPermission: 'Default session permission', inheritPermission: 'Inherit host default', defaultPermissionHint: 'When instantiating or refreshing this agent, set the session permission via the native /permission command; options match the composer.',
           contextLimit: 'Auto-refresh at context limit (%)', contextLimitHint: '0 = never. When usage reaches this percent and the session is idle, it saves progress, refreshes the instance, and restores progress.',
+          defaultTag: 'Default', sendDefaultMode: 'Default send mode', sendDefaultModeHint: 'Preselected mode when the send dialog opens; clicking the other button overrides it just once.',
+          approvalMode: 'Approval tab mode', approvalModeHint: 'How the agent card spot shows system approval requests.',
+          approvalMirror: 'Read-only + jump', approvalTakeover: 'Plugin takes over', approvalMirrorTakeover: 'Mirror + optional takeover',
         },
       }
 

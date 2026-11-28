@@ -27,7 +27,11 @@
 - **移除与会话恢复**：移除 Agent 时自动归档其会话；之后在侧边栏恢复该会话，Agent 卡片自动回到画布。
 - **实时气泡**：卡片上方外侧的聊天气泡滚动展示会话最新内容（助手回复、用户消息、工具调用、回合结束、审批请求、用户提问），并展示运行状态。
 - **新提交提醒列表**：卡片**左侧外部**有一个窄列表，展示该 Agent **尚未查看**的看板提交记录标题（例如 Agent 提交看板记录后就会出现在这里）。点击标题即**切换到团队看板界面并自动把该记录加入展示区**；每条右侧还有「×」可**仅标记已读消掉提醒、不跳转界面**。已查看过的记录会从列表移除（查看状态存在本地，跨刷新保持）。在看板里手动查看某条记录（加入展示区）同样会标记为已查看。
-- **卡片即时信息区**：卡片**右侧外部**有一个小区域，展示 Agent 以 `location:"agentCard"` 提交的最新内容（按 `contentType` 渲染）。每次新提交**覆盖本 Agent 上一条**——只保留最新，适合展示「正在做什么 / 当前进度 / 需要用户马上知道的事」等少量即时内容，不进入团队看板历史。
+- **卡片即时信息区（多标签）**：卡片**右侧外部**有一个多标签区域：
+  - **「内容」标签**：展示 Agent 以 `location:"agentCard"` 提交的文本/Markdown/HTML/CSV/列表/JSON，按类型渲染；新提交**覆盖本 Agent 上一条**，适合「正在做什么 / 当前进度 / 需要用户马上知道的事」等少量即时内容。
+  - **「❓」问题标签**：Agent 以 `contentType:"question"` + `questions` 提交的问题（可带选项/多选/输入框）。用户提交回答或点「跳过」后**该标签自动移除**。`blocking=true` 时提交工具会等待回答并把它作为返回值（同步拿到答案，超时 `timeoutMs` 默认 5 分钟）；`blocking=false` 时工具立即返回，用户回答后以**插话（steer）**形式反馈给该 Agent。
+  - **「🔒」审批标签**：监视系统 `approval/asked` 审计事件，把本团队 Agent 的审批镜像成标签，`approval/decided` 后自动移除。三种模式在设置页选：只读镜像+跳转原生会话 / 插件接管审批 / 镜像+可选接管。
+  - 以上即时内容都不进入团队看板历史列表。
 - **协作连线**：卡片之间仅在发生过真实沟通后连线；消息传递有光点飞行动画。
 - **发消息 / 派任务**：合并为一个入口，发送前可选**排队**（默认，等对方当前轮结束）或**插话**（立即打断并插入当前轮下一步）。
 - **权限边界**：禁用工具由 `ctx.tools.guard()` 代码层硬拦截；身份、职责、可读写文件范围写进对应 Agent 上下文作为提示词软约束。
@@ -50,9 +54,10 @@
 - `team_hub_status`：查会话状态。
 - `team_hub_reply`：读最近回复。
 - `team_hub_create_agent`：新建卡片。
-- `team_hub_submit_panel`：以本会话绑定的 Agent 身份提交或**更新**内容。参数：`content`（必填）、`location`（提交位置，默认 `board` = 团队看板；`agentCard` = 本 Agent 卡片右侧即时信息区，新提交覆盖本 Agent 上一条）、`contentType`（内容类型，默认 `plaintext`）、`template`（`none`/`status`/`metrics`/`progress`/`custom`）、`renderCode`（custom 模板时 Agent 自写的渲染代码）、`title`（标签页标题）、`layout`（`{x,y,width,height}` 位置尺寸）、`id`（可选，更新已有记录，仅能更新属于自己的记录）。**没有 name 参数**——身份由会话绑定决定，无法冒充他人。
-  - `contentType` 支持 6 种，自动美化渲染：`plaintext`（纯文本，带强调线的段落）、`markdown`（自动渲染标题/粗斜体/代码/引用/列表/表格）、`html`（原生 HTML）、`csv`（表格）、`list`（编号列表）、`json`（语法着色的 JSON）。
-  - 选 `agentCard` 时建议内容简短（一两句 / 一个小表格）；提交的记录只在该 Agent 卡片右侧即时信息区显示最新一条，不会出现在团队看板列表里。
+- `team_hub_submit_panel`：以本会话绑定的 Agent 身份提交或**更新**内容。参数：`content`（展示型必填；question 可省略）、`location`（默认 `board` = 团队看板；`agentCard` = 卡片即时信息区；question/approval 类型强制到 agentCard）、`contentType`（默认 `plaintext`，另支持 `question`）、`questions`（question 时的问题数组）、`blocking`（question 是否等待回答，默认 false）、`timeoutMs`（blocking 等待上限，默认 300000）、`template`、`renderCode`、`title`、`layout`、`id`（可选，更新自己已提交的记录）。**没有 name 参数**——身份由会话绑定决定，无法冒充他人。
+  - 展示型 `contentType` 6 种自动美化渲染：`plaintext`、`markdown`、`html`、`csv`、`list`、`json`。
+  - `contentType:"question"` 的 `questions` 每项：`{id, question, detail?, header?, options?:[{label, description?}], multiSelect?, input?}`。不填 options 就只有输入框。`blocking=true` 时本工具阻塞等待用户回答并返回格式化答案（等价于同步问用户）；`blocking=false` 时立即返回，答案随后以插话反馈给本 Agent。
+- **发消息弹窗 / 默认策略**：设置页「通用设置」里有「发消息默认策略」（排队/插话），弹窗用两个不同样式的按钮（🕒 排队=蓝色稳重、⚡ 插话=橙色醒目）发送，默认策略的按钮带「默认」标记；点另一个按钮即临时用该方式，不改设置。
 - 每次本插件工具调用都会自动记入工具日志，可在 Agent 卡片的「工具日志」入口查看。
 
 ## 数据位置

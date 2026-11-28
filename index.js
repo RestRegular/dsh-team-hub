@@ -74,6 +74,8 @@ function loadBoard(file) {
 function createStore() {
   const file = boardPath()
   let board = loadBoard(file)
+  // 阻塞式提问：panelId -> { resolve, timer }，用户回答后由 /panel/answer 唤醒等待中的工具。
+  const pendingAsks = new Map()
   const save = () => {
     try {
       mkdirSync(dirname(file), { recursive: true })
@@ -95,7 +97,7 @@ function createStore() {
   const findAgent = (id) => board.agents.find((a) => a.id === id)
   const findBySession = (sessionId) => board.agents.find((a) => a.sessionId === sessionId)
   return {
-    file, snapshot, save, findAgent, findBySession,
+    file, snapshot, save, findAgent, findBySession, pendingAsks,
     getSettings() {
       return { presets: JSON.parse(JSON.stringify(board.presets || {})), settings: JSON.parse(JSON.stringify(board.settings || {})) }
     },
@@ -236,7 +238,7 @@ function createStore() {
     /** Agent 提交到看板的内容（按 Agent 标签页隔离，前端按 agentId 分组）。
      *  location='board'（默认）进团队看板；'agentCard' 进卡片右侧即时信息区，
      *  每次新提交覆盖同 Agent 上一条 agentCard 记录（本文件只留最新一条）。 */
-    submitPanel({ id, agentId, agentName, title, template, contentType, content, renderCode, layout, location }) {
+    submitPanel({ id, agentId, agentName, title, template, contentType, content, renderCode, layout, location, questions, blocking, timeoutMs, source }) {
       board.panels = Array.isArray(board.panels) ? board.panels : []
       const pid = id || randomUUID()
       const existing = id ? board.panels.find((p) => p.id === pid) : undefined
@@ -246,7 +248,12 @@ function createStore() {
         width: Number.isFinite(layout.width) ? layout.width : (existing?.layout?.width ?? 320),
         height: Number.isFinite(layout.height) ? layout.height : (existing?.layout?.height ?? 200),
       } : (existing?.layout ?? { x: 0, y: 0, width: 320, height: 200 })
-      const loc = ['board', 'agentCard'].includes(location) ? location : (existing?.location ?? 'board')
+      const qType = ['plaintext', 'markdown', 'html', 'csv', 'list', 'json', 'question', 'approval'].includes(contentType)
+        ? contentType : (existing?.contentType ?? 'plaintext')
+      // question/approval 只属于卡片即时信息区，强制到此位置（避免 Agent 误传 board 导致看不到）。
+      const loc = ['question', 'approval'].includes(qType)
+        ? 'agentCard'
+        : (['board', 'agentCard'].includes(location) ? location : (existing?.location ?? 'board'))
       const panel = {
         id: pid,
         agentId: agentId ?? existing?.agentId ?? null,
@@ -254,21 +261,41 @@ function createStore() {
         title: String(title ?? existing?.title ?? agentName ?? '面板').slice(0, 200),
         template: ['none', 'status', 'metrics', 'progress', 'custom'].includes(template)
           ? template : (existing?.template ?? 'none'),
-        contentType: ['plaintext', 'markdown', 'html', 'csv', 'list', 'json'].includes(contentType)
-          ? contentType : (existing?.contentType ?? 'plaintext'),
+        contentType: qType,
         content: String(content ?? existing?.content ?? '').slice(0, 20000),
         // Agent 自写渲染代码只做纯展示存储，不在此执行；前端用 sandbox iframe 或安全渲染。
         renderCode: String(renderCode ?? existing?.renderCode ?? '').slice(0, 20000),
         layout: safeLayout,
         location: loc,
+        // question/approval 类型：题目数组 [{id, question, detail?, options?, multiSelect?}]，blocking=是否等待回答。
+        questions: (qType === 'question' || qType === 'approval')
+          ? (Array.isArray(questions) ? questions.slice(0, 20).map((q) => ({
+              id: String(q?.id ?? randomUUID()).slice(0, 100),
+              question: String(q?.question ?? '').slice(0, 2000),
+              detail: q?.detail === undefined ? undefined : String(q.detail).slice(0, 4000),
+              header: q?.header === undefined ? undefined : String(q.header).slice(0, 200),
+              options: Array.isArray(q?.options) ? q.options.slice(0, 20).map((o) => ({
+                label: String(o?.label ?? '').slice(0, 300),
+                description: o?.description === undefined ? undefined : String(o.description).slice(0, 800),
+              })) : undefined,
+              multiSelect: q?.multiSelect === true,
+              input: q?.input === true, // 允许自由文本输入（输入框）
+            })) : [])
+          : undefined,
+        blocking: qType === 'question' ? blocking === true : false,
+        timeoutMs: qType === 'question' && Number.isFinite(timeoutMs) ? Math.min(Math.max(timeoutMs, 1000), 3_600_000) : undefined,
+        source: source === 'approvalWatcher' ? 'approvalWatcher' : (existing?.source ?? undefined),
         updatedAt: Date.now(),
         createdAt: existing?.createdAt ?? Date.now(),
       }
       if (existing) Object.assign(existing, panel)
       else board.panels.push(panel)
-      // agentCard 即时信息区只展示最新：同 Agent 的旧 agentCard 记录直接移除（被覆盖）。
-      if (loc === 'agentCard') {
-        board.panels = board.panels.filter((p) => p.id === pid || p.location !== 'agentCard' || p.agentId !== panel.agentId)
+      // 即时信息区：展示型内容（文本/MD/html/csv/list/json）共享一个"内容"标签，新覆盖旧；
+      // question/approval 各自单独标签，回答/处理后由前端移除，所以覆盖只作用于展示型内容。
+      const DISPLAY_TYPES = ['plaintext', 'markdown', 'html', 'csv', 'list', 'json']
+      if (loc === 'agentCard' && DISPLAY_TYPES.includes(qType)) {
+        board.panels = board.panels.filter((p) =>
+          p.id === pid || p.location !== 'agentCard' || !DISPLAY_TYPES.includes(p.contentType) || p.agentId !== panel.agentId)
       }
       if (board.panels.length > 500) board.panels.splice(0, board.panels.length - 500)
       save()
@@ -545,6 +572,38 @@ function mountApi(ctx, store) {
           if (path === '/panel' && method === 'DELETE') {
             return writeJson(res, { ok: true, value: store.removePanel(url.searchParams.get('id')) })
           }
+          // 回答卡片上的 question：唤醒阻塞中的工具 / 非阻塞则插话回 Agent，然后移除卡片。
+          if (path === '/panel/answer' && method === 'POST') {
+            const body = await readBody(req)
+            const panel = store.findPanel(body.id)
+            if (!panel) return writeJson(res, { ok: false, error: { message: '记录不存在或已被移除' } }, 404)
+            const answers = Array.isArray(body.answers) ? body.answers.slice(0, 20) : []
+            // 唤醒阻塞等待（若有）；未阻塞则把回答插话回目标 Agent。
+            const waiting = store.pendingAsks.get(body.id)
+            if (waiting) {
+              clearTimeout(waiting.timer)
+              store.pendingAsks.delete(body.id)
+              waiting.resolve({ answers })
+            } else if (panel.blocking !== true && panel.agentId) {
+              const agent = store.findAgent(panel.agentId)
+              const text = formatAnswers(panel, answers)
+              if (agent) await sessionPrompt(ctx, agent, text, 'steer')
+            }
+            store.removePanel(body.id)
+            return writeJson(res, { ok: true, value: true })
+          }
+          // 放弃 question（跳过/取消）：同样唤醒阻塞工具（空回答）并移除卡片。
+          if (path === '/panel/dismiss' && method === 'POST') {
+            const body = await readBody(req)
+            const waiting = store.pendingAsks.get(body.id)
+            if (waiting) {
+              clearTimeout(waiting.timer)
+              store.pendingAsks.delete(body.id)
+              waiting.resolve({ answers: [], dismissed: true })
+            }
+            store.removePanel(body.id)
+            return writeJson(res, { ok: true, value: true })
+          }
           return writeJson(res, { ok: false, error: { message: '未知接口' } }, 404)
         } catch (error) {
           writeJson(res, { ok: false, error: { message: error?.message || String(error) } }, 500)
@@ -560,6 +619,18 @@ function mountApi(ctx, store) {
 const textOut = (value) => [{ type: 'text', text: value }]
 const jsonOut = { schema: { type: 'string' }, render: (_args, value) => textOut(value) }
 const agentLine = (a) => `${a.name}${a.sessionId ? ` (${a.sessionId})` : ''}${a.status ? ` [${a.status}]` : ''}`
+/** 把卡片回答格式化为回给 Agent 的文本（阻塞工具返回值 / 非阻塞插话共用）。 */
+function formatAnswers(panel, answers) {
+  const lines = [`【问题回答·${panel.title || '团队提问'}】`]
+  const byId = Object.fromEntries((panel.questions || []).map((q) => [q.id, q]))
+  for (const a of answers) {
+    const q = byId[a.id]
+    const picked = Array.isArray(a.selected) ? a.selected.join('、') : ''
+    const custom = a.custom ? String(a.custom) : ''
+    lines.push(`· ${q?.question || a.id}：${[picked, custom].filter(Boolean).join('；') || '（跳过）'}`)
+  }
+  return lines.join('\n')
+}
 
 function registerTools(ctx, store) {
   /** 只从调用会话解析身份；未绑定 Agent 的会话不是团队成员，返回 undefined。 */
@@ -676,11 +747,11 @@ function registerTools(ctx, store) {
     }),
     defineTool({
       name: 'team_hub_submit_panel',
-      description: '以本会话绑定的 Agent 身份提交或更新内容：默认提交到团队看板（可在看板里长期查看），也可提交到本 Agent 卡片右侧的即时信息区（内容少、会被下一次提交覆盖，适合让用户立刻了解进展）。前端按 contentType 自动美化渲染。带 id 时更新自己已提交的那条记录。',
+      description: '以本会话绑定的 Agent 身份提交或更新内容：默认提交到团队看板（长期留存），也可提交到本 Agent 卡片右侧即时信息区。contentType=question 可提交「问题+选项/输入框」让用户回答：blocking=true 时本工具会等待用户回答并把结果作为返回值（同步得到答案）；blocking=false（默认）时立即返回，用户回答后以插话形式反馈给本 Agent。带 id 时更新自己已提交的那条记录。',
       parameters: {
         location: {
           type: 'string', enum: ['board', 'agentCard'],
-          description: "提交位置，默认 'board'（团队看板）。'agentCard' = 本 Agent 卡片右侧外部区域，展示少量内容，下一次提交会覆盖本 Agent 之前的即时信息；适合需要让用户即时了解的内容。",
+          description: "提交位置，默认 'board'（团队看板）。'agentCard' = 本 Agent 卡片右侧外部区域；question 类型的问题卡片应放这里。文本/MD 的新提交会覆盖本 Agent 上一条文本/MD。",
         },
         id: { type: 'string', description: '要更新的看板记录 id（可选）。提供时更新该记录，仅允许更新属于自己的记录；省略则新建。' },
         title: { type: 'string', description: '标签页标题（可选，缺省用 Agent 名称）' },
@@ -691,10 +762,38 @@ function registerTools(ctx, store) {
         },
         contentType: {
           type: 'string',
-          enum: ['plaintext', 'markdown', 'html', 'csv', 'list', 'json'],
-          description: "内容类型，默认 plaintext。plaintext=纯文本自动美化；markdown=自动渲染 MD；html=自动渲染 HTML；csv=表格；list=列表；json=JSON 美化。",
+          enum: ['plaintext', 'markdown', 'html', 'csv', 'list', 'json', 'question'],
+          description: "内容类型，默认 plaintext。plaintext/markdown/html/csv/list/json 为展示型；question=问题卡片（配合 questions 参数），在 Agent 卡片右侧单独标签展示，用户回答后自动移除。",
         },
-        content: { type: 'string', required: true, description: '提交的数据/正文' },
+        content: { type: 'string', description: '提交的数据/正文（question 类型可省略，用 questions 代替）' },
+        questions: {
+          type: 'array',
+          items: {
+            type: 'object', additionalProperties: false,
+            properties: {
+              id: { type: 'string', description: '问题 id（同一批内唯一，回答会回传它）' },
+              question: { type: 'string', required: true, description: '问题正文' },
+              detail: { type: 'string', description: '补充说明（可选）' },
+              header: { type: 'string', description: '短标题/分组（可选）' },
+              options: {
+                type: 'array',
+                items: {
+                  type: 'object', additionalProperties: false,
+                  properties: {
+                    label: { type: 'string', required: true, description: '选项文字' },
+                    description: { type: 'string', description: '选项说明（可选）' },
+                  },
+                },
+                description: '选项列表；不填则只有输入框',
+              },
+              multiSelect: { type: 'boolean', description: '是否多选，默认 false' },
+              input: { type: 'boolean', description: '是否允许自由文本输入（输入框），默认 false' },
+            },
+          },
+          description: 'contentType=question 时的问题列表（1~20 个）。',
+        },
+        blocking: { type: 'boolean', description: '仅 question 有效：true=等待用户回答并把答案作为本工具返回值（可同步得到结果）；false=默认，立即返回，用户回答后以插话形式反馈给本 Agent。' },
+        timeoutMs: { type: 'number', description: 'blocking=true 时的最长等待毫秒数（默认 300000=5 分钟，上限 3600000）。超时后自动移除卡片并返回超时提示。' },
         renderCode: { type: 'string', description: 'Agent 自写的渲染代码（HTML/CSS/JS），当 template=custom 时使用；只做纯展示，前端会用 sandbox iframe 或安全渲染，不执行脚本。' },
         layout: {
           type: 'object', additionalProperties: false,
@@ -725,14 +824,47 @@ function registerTools(ctx, store) {
           agentName: resolved.name,
           title: args.title || resolved.name,
           template,
-          contentType: args.contentType,
+          contentType: args.questions?.length ? 'question' : args.contentType,
           content: args.content,
           renderCode: args.renderCode,
           layout: args.layout,
           location: args.location,
+          questions: args.questions,
+          blocking: args.blocking,
+          timeoutMs: args.timeoutMs ?? 300000,
         })
-        const where = panel.location === 'agentCard' ? 'Agent 卡片即时信息区（覆盖上一条）' : '团队看板'
-        return `内容已${args.id ? '更新' : '提交'}：${panel.title} (id=${panel.id}, 类型=${panel.contentType}, template=${panel.template})，位置=${where}。`
+        const where = panel.location === 'agentCard' ? 'Agent 卡片即时信息区' : '团队看板'
+        // 阻塞式问题：等待用户在卡片上回答（或超时），把答案作为工具返回值。
+        if (panel.contentType === 'question' && panel.blocking) {
+          const answer = await new Promise((resolve) => {
+            let done = false
+            const finish = (value) => {
+              if (done) return
+              done = true
+              exec?.signal?.removeEventListener?.('abort', onAbort)
+              resolve(value)
+            }
+            const onAbort = () => {
+              store.pendingAsks.delete(panel.id)
+              store.removePanel(panel.id)
+              finish({ cancelled: true })
+            }
+            const timer = setTimeout(() => {
+              store.pendingAsks.delete(panel.id)
+              store.removePanel(panel.id)
+              finish({ answers: [], timedOut: true })
+            }, panel.timeoutMs || 300000)
+            timer.unref?.()
+            store.pendingAsks.set(panel.id, { resolve: finish, timer })
+            exec?.signal?.addEventListener?.('abort', onAbort, { once: true })
+            if (exec?.signal?.aborted) onAbort()
+          })
+          if (answer.cancelled) return '问题等待被取消。'
+          if (answer.timedOut) return `问题已超时（${panel.timeoutMs}ms），用户未回答。问题卡片已移除。`
+          if (answer.dismissed) return '用户跳过了该问题，问题卡片已移除。'
+          return formatAnswers(panel, answer.answers)
+        }
+        return `内容已${args.id ? '更新' : '提交'}：${panel.title} (id=${panel.id}, 类型=${panel.contentType}, template=${panel.template})，位置=${where}。${panel.contentType === 'question' ? '用户回答后将插话反馈给本 Agent。' : ''}`
       },
     }),
   ]
@@ -824,11 +956,42 @@ function registerPolicies(ctx, store) {
   })
 }
 
+/** 系统审批监视器：把本团队 Agent 的审批审计事件镜像成卡片即时信息标签，决定后自动移除。 */
+function registerApprovalWatcher(ctx, store) {
+  ctx.on('session/event', (session, event) => {
+    try {
+      const sessionId = session?.id
+      const agent = sessionId && store.findBySession(sessionId)
+      if (!agent) return
+      if (event.type === 'approval/asked') {
+        const d = event.data || {}
+        const panelId = 'approval-' + String(d.id || '')
+        store.submitPanel({
+          id: panelId,
+          agentId: agent.id,
+          agentName: agent.name,
+          title: '审批请求',
+          template: 'none',
+          contentType: 'approval',
+          content: d.reason || '',
+          location: 'agentCard',
+          source: 'approvalWatcher',
+          questions: [{ id: 'approval', question: d.toolName ? `工具 ${d.toolName} 请求审批` : '审批请求', detail: d.reason || '' }],
+        })
+      } else if (event.type === 'approval/decided') {
+        const d = event.data || {}
+        if (d.id) store.removePanel('approval-' + String(d.id))
+      }
+    } catch (error) { warn('审批监视失败:', error?.message) }
+  })
+}
+
 export function apply(ctx) {
   const store = createStore()
   part('服务', () => ctx.provide('teamHub', store))
   part('HTTP API', () => mountApi(ctx, store))
   part('工具', () => registerTools(ctx, store))
   part('权限', () => registerPolicies(ctx, store))
+  part('审批监视', () => registerApprovalWatcher(ctx, store))
   log(`已加载；看板文件 ${store.file}`)
 }
