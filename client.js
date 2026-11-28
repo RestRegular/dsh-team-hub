@@ -398,7 +398,7 @@
 .th-board-tabs { display:flex; gap:4px; flex-wrap:wrap; padding:8px 16px 0; border-bottom:1px solid var(--dsw-alias-border-l1); flex:0 0 auto; }
 .th-board-columns { flex:1 1 auto; min-height:0; display:flex; gap:10px; padding:12px 16px 16px; }
 .th-board-left { flex:0 0 300px; display:flex; flex-direction:column; min-height:0; border:1px solid var(--dsw-alias-border-l1); border-radius:10px; background:var(--dsw-alias-bg-layer-1); overflow:hidden; }
-.th-board-right { flex:1 1 auto; min-width:0; min-height:0; display:flex; flex-direction:column; }
+.th-board-right { position:relative; flex:1 1 auto; min-width:0; min-height:0; display:flex; flex-direction:column; }
 .th-filter-bar { display:flex; flex-direction:column; gap:8px; padding:10px; border-bottom:1px solid var(--dsw-alias-border-l1); flex:0 0 auto; }
 .th-filter-bar .th-input { padding:8px 10px; font-size:12px; }
 .th-board-section-title { padding:10px 12px; font-size:12px; font-weight:650; border-bottom:1px solid var(--dsw-alias-border-l1); }
@@ -415,8 +415,15 @@
 .th-board-rec-title { font-size:12px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .th-board-rec-time { font-size:10px; color:var(--dsw-alias-label-secondary); }
 .th-board-rec-tpl { font-size:9px; color:var(--dsw-alias-brand-primary); align-self:flex-start; border:1px solid var(--dsw-alias-border-l2); border-radius:5px; padding:1px 5px; }
-/* 展示区始终白色网格 */
-.th-panel-stage { position:relative; flex:1 1 auto; min-height:0; overflow:auto; background-color:#ffffff; background-image:linear-gradient(to right, #e8ecf3 1px, transparent 1px), linear-gradient(to bottom, #e8ecf3 1px, transparent 1px); background-size:22px 22px; border:1px solid var(--dsw-alias-border-l1); border-radius:10px; }
+/* 展示舞台工具栏 */
+.th-stage-toolbar { position:absolute; right:8px; top:8px; z-index:12; display:inline-flex; align-items:center; gap:2px; border:1px solid var(--dsw-alias-border-l2); border-radius:8px; background:var(--dsw-alias-bg-layer-1); box-shadow:0 2px 8px rgba(0,0,0,.12); overflow:hidden; }
+.th-stage-toolbar button { appearance:none; border:0; background:transparent; color:var(--dsw-alias-label-primary); width:24px; height:24px; font-size:13px; cursor:pointer; }
+.th-stage-toolbar button:hover { background:var(--dsw-alias-interactive-bg-hover); }
+.th-stage-toolbar span { min-width:42px; text-align:center; font-size:10.5px; color:var(--dsw-alias-label-secondary); font-variant-numeric:tabular-nums; }
+/* 展示区始终白色网格；overflow hidden 由内部 world 层 transform 平移 */
+.th-panel-stage { position:relative; flex:1 1 auto; min-height:0; overflow:hidden; cursor:grab; background-color:#ffffff; background-image:linear-gradient(to right, #e8ecf3 1px, transparent 1px), linear-gradient(to bottom, #e8ecf3 1px, transparent 1px); background-size:22px 22px; border:1px solid var(--dsw-alias-border-l1); border-radius:10px; }
+.th-panel-stage:active { cursor:grabbing; }
+.th-panel-world { position:absolute; left:0; top:0; transform-origin:0 0; width:100%; height:100%; }
 /* 自定义样式下拉框 */
 .th-dropdown { position:relative; }
 .th-dropdown-btn { appearance:none; width:100%; display:flex; align-items:center; justify-content:space-between; gap:8px; border:1px solid var(--dsw-alias-border-l2); background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-primary); border-radius:8px; padding:8px 10px; font-size:12px; cursor:pointer; font-family:inherit; transition:border-color .16s ease; }
@@ -1067,10 +1074,12 @@
         return `<div class="p-card"><div class="p-head"><span class="p-badge">${label}</span><span>${escapeHtml(panel.title || '看板')}</span></div><div class="p-body">${inner}</div></div>`
       }
 
-      function PanelCard({ panel, onClose, onLayout }) {
+      function PanelCard({ panel, onClose, onLayout, scale = 1 }) {
         const [pos, setPos] = useState(() => panel.layout || { x: 0, y: 0, width: 460, height: 260 })
         const dragRef = useRef(null)
         const [size, setSize] = useState({ w: pos.width || 460, h: pos.height || 260 })
+        // 舞台缩放后，屏幕像素差要除以 scale 才是世界坐标位移。
+        const s = scale || 1
         const onPointerDown = (ev) => {
           if (ev.target.closest('.th-panel-resize') || ev.target.closest('button')) return
           dragRef.current = { sx: ev.clientX, sy: ev.clientY, ox: pos.x || 0, oy: pos.y || 0 }
@@ -1079,7 +1088,7 @@
         const onPointerMove = (ev) => {
           if (!dragRef.current) return
           const d = dragRef.current
-          setPos((p) => ({ ...p, x: d.ox + ev.clientX - d.sx, y: d.oy + ev.clientY - d.sy }))
+          setPos((p) => ({ ...p, x: d.ox + (ev.clientX - d.sx) / s, y: d.oy + (ev.clientY - d.sy) / s }))
         }
         const onPointerUp = () => {
           if (!dragRef.current) return
@@ -1090,7 +1099,7 @@
           ev.stopPropagation()
           const start = { x: ev.clientX, y: ev.clientY, w: size.w, h: size.h }
           ev.currentTarget.setPointerCapture?.(ev.pointerId)
-          const move = (e) => setSize({ w: Math.max(220, start.w + e.clientX - start.x), h: Math.max(120, start.h + e.clientY - start.y) })
+          const move = (e) => setSize({ w: Math.max(220, start.w + (e.clientX - start.x) / s), h: Math.max(120, start.h + (e.clientY - start.y) / s) })
           const up = () => {
             window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up)
             onLayout?.(panel.id, { ...pos, width: size.w, height: size.h })
@@ -1184,6 +1193,47 @@
         const [filterAgent, setFilterAgent] = useState('')
         const [filterRecord, setFilterRecord] = useState('')
         const [filterTime, setFilterTime] = useState('all') // all / today / 7d / 30d
+        // 展示舞台的缩放与平移（整块看板相对视口）。
+        const [stageZoom, setStageZoom] = useState(1)
+        const [stagePan, setStagePan] = useState({ x: 0, y: 0 })
+        const stageRef = useRef(null)
+        const stagePanRef = useRef(null)
+        const stageZoomRef = useRef(1)
+        useEffect(() => { stageZoomRef.current = stageZoom }, [stageZoom])
+        const setStageZoomClamped = (v) => setStageZoom(Math.min(2.5, Math.max(0.3, Math.round(v * 10) / 10)))
+        // Ctrl+滚轮以鼠标为锚点缩放舞台；普通滚轮平移舞台。
+        useEffect(() => {
+          const el = stageRef.current
+          if (!el) return
+          const onWheel = (ev) => {
+            ev.preventDefault()
+            const rect = el.getBoundingClientRect()
+            const mx = ev.clientX - rect.left, my = ev.clientY - rect.top
+            if (ev.ctrlKey || ev.metaKey) {
+              const old = stageZoomRef.current
+              const next = Math.min(2.5, Math.max(0.3, Math.round((old + (ev.deltaY < 0 ? 0.1 : -0.1)) * 10) / 10))
+              if (next === old) return
+              setStagePan((p) => ({ x: mx - (mx - p.x) / old * next, y: my - (my - p.y) / old * next }))
+              setStageZoom(next)
+            } else {
+              setStagePan((p) => ({ x: p.x - ev.deltaX, y: p.y - ev.deltaY }))
+            }
+          }
+          el.addEventListener('wheel', onWheel, { passive: false })
+          return () => el.removeEventListener('wheel', onWheel)
+        }, [tab])
+        // 拖拽空白处平移舞台；点在卡片上不触发。
+        const onStagePointerDown = (ev) => {
+          if (ev.button !== 0) return
+          if (ev.target.closest('.th-panel-card')) return
+          stagePanRef.current = { sx: ev.clientX, sy: ev.clientY, ox: stagePan.x, oy: stagePan.y }
+        }
+        const onStagePointerMove = (ev) => {
+          const d = stagePanRef.current
+          if (!d) return
+          setStagePan({ x: d.ox + ev.clientX - d.sx, y: d.oy + ev.clientY - d.sy })
+        }
+        const onStagePointerUp = () => { stagePanRef.current = null }
         const load = useCallback(async () => {
           try { setPanels((await api('/panels')) || []) } catch {}
         }, [])
@@ -1302,8 +1352,27 @@
           h('div', { className: 'th-board-columns' },
             leftPane,
             h('div', { className: 'th-board-right' },
-              h('div', { className: 'th-panel-stage' },
-                shownPanels.map((p) => h(PanelCard, { key: p.id, panel: p, onClose: closePanel, onLayout: setLayout })),
+              h('div', { className: 'th-stage-toolbar' },
+                h('button', { title: t('zoomOut'), onClick: () => setStageZoomClamped(stageZoom - 0.1) }, '−'),
+                h('span', null, `${Math.round(stageZoom * 100)}%`),
+                h('button', { title: t('zoomIn'), onClick: () => setStageZoomClamped(stageZoom + 0.1) }, '+'),
+                h('button', { title: t('resetView'), onClick: () => { setStageZoom(1); setStagePan({ x: 0, y: 0 }) } }, '⟳'),
+              ),
+              h('div', {
+                className: 'th-panel-stage',
+                ref: stageRef,
+                onPointerDown: onStagePointerDown,
+                onPointerMove: onStagePointerMove,
+                onPointerUp: onStagePointerUp,
+              },
+                h('div', {
+                  className: 'th-panel-world',
+                  style: { transform: `translate(${stagePan.x}px, ${stagePan.y}px) scale(${stageZoom})` },
+                },
+                  shownPanels.map((p) => h(PanelCard, {
+                    key: p.id, panel: p, scale: stageZoom, onClose: closePanel, onLayout: setLayout,
+                  })),
+                ),
               ),
             ),
           ),
@@ -1980,6 +2049,7 @@
           presetHintIdentity: 'Agent 的身份设定预设。', presetHintDuties: 'Agent 的职责边界预设。', presetHintSave: '刷新实例时保存进度用的提示词预设。', presetHintRestore: '刷新实例时恢复进度用的提示词预设。',
           noPanels: '暂无看板内容。Agent 可通过 team_hub_submit_panel 工具提交。',
           boardTab: '看板', submissions: '提交记录', addToStage: '点击添加到展示区', stageEmpty: '从左侧选择记录添加到展示区',
+          zoomIn: '放大', zoomOut: '缩小', resetView: '重置视图',
           more: '更多操作', copyPanel: '复制内容', deletePanel: '删除记录', copied: '内容已复制到剪贴板', copyFailed: '复制失败',
           filterAllAgents: '全部 Agent', filterRecord: '按记录内容筛选…', filterTimeAll: '全部时间', filterToday: '今天', filter7d: '近 7 天', filter30d: '近 30 天',
           editAgent: '编辑 Agent', icon: '图标', name: '名称', identity: '身份设定',
@@ -2012,6 +2082,7 @@
           presetHintIdentity: 'Identity presets for agents.', presetHintDuties: 'Responsibility presets for agents.', presetHintSave: 'Save-progress prompts used when refreshing an instance.', presetHintRestore: 'Restore-progress prompts used when refreshing an instance.',
           noPanels: 'No panel content yet. Agents can submit via team_hub_submit_panel.',
           boardTab: 'Board', submissions: 'Submissions', addToStage: 'Click to add to stage', stageEmpty: 'Select a record on the left to display it',
+          zoomIn: 'Zoom in', zoomOut: 'Zoom out', resetView: 'Reset view',
           more: 'More', copyPanel: 'Copy content', deletePanel: 'Delete record', copied: 'Copied to clipboard', copyFailed: 'Copy failed',
           filterAllAgents: 'All agents', filterRecord: 'Filter by content…', filterTimeAll: 'All time', filterToday: 'Today', filter7d: 'Last 7 days', filter30d: 'Last 30 days',
           editAgent: 'Edit agent', icon: 'Icon', name: 'Name', identity: 'Identity',

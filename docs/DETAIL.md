@@ -33,7 +33,7 @@
 - **团队看板（独立界面）**：画布工具栏「团队看板」按钮**切换到独立看板界面**（不是弹窗），再点顶部「◀ 返回首页」退出。顶部标签**始终保留所有 Agent 的看板标签页**，另有一个「看板」页（原「全部 Agent」，更名而来）。每个标签页都分左右两区：
   - **「看板」页**：左区是筛选栏，可按 Agent、按提交记录内容、按时间（今天/近7天/近30天）筛选（下拉框为自定义样式，非原生 select），筛选后在右区展示筛出的提交记录。
   - **每个 Agent 页**：左区是该 Agent 自己的提交记录列表，右区是展示区；点击左区某条记录将其添加到右区展示。
-  - 右区展示区始终是白色网格背景（无记录时也保持网格，不显示空提示）。点某张记录上的「×」只是**关闭/隐藏**该记录，**不会删除**记录本身（左侧列表仍在，可再次添加）。每张展示卡片可拖动头部调整位置、拖右下角调整尺寸。
+  - 右区展示区始终是白色网格背景（无记录时也保持网格，不显示空提示）；**整个展示舞台支持缩放与拖拽平移**（`Ctrl+滚轮` 以鼠标为锚点缩放、普通滚轮/拖拽空白处平移，右上角有缩放工具栏与重置）。每张展示卡片可拖动头部调整位置、拖右下角调整尺寸，且会随舞台缩放同比变化。点某张记录上的「×」只是**关闭/隐藏**该记录，**不会删除**记录本身（左侧列表仍在，可再次添加）。
   - 每条左侧记录项右侧有「⋯」菜单：**复制内容**（把标题、Agent、类型、正文与渲染代码完整复制到剪贴板）与**删除记录**（真正从看板删除）。
   - 看板内容由 Agent 通过 `team_hub_submit_panel` 工具提交，按 `contentType` 自动美化渲染；也支持 Agent 自写渲染代码（sandbox iframe 隔离渲染）。各类型渲染效果见 [docs/preview-render-types.png](preview-render-types.png)。
 - **工具调用日志**：只保留在每张 Agent 卡片上的「工具日志」入口，团队看板里不再展示。
@@ -46,7 +46,7 @@
 - `team_hub_status`：查会话状态。
 - `team_hub_reply`：读最近回复。
 - `team_hub_create_agent`：新建卡片。
-- `team_hub_submit_panel`：提交看板内容。参数：`content`（必填）、`contentType`（内容类型，默认 `plaintext`）、`template`（`none`/`status`/`metrics`/`progress`/`custom`）、`renderCode`（custom 模板时 Agent 自写的渲染代码）、`title`（标签页标题）、`layout`（`{x,y,width,height}` 位置尺寸）、`name`（可选目标 Agent）。
+- `team_hub_submit_panel`：提交或**更新**看板内容。参数：`content`（必填）、`contentType`（内容类型，默认 `plaintext`）、`template`（`none`/`status`/`metrics`/`progress`/`custom`）、`renderCode`（custom 模板时 Agent 自写的渲染代码）、`title`（标签页标题）、`layout`（`{x,y,width,height}` 位置尺寸）、`name`（可选目标 Agent）、`id`（可选，更新已有记录，仅能更新属于自己的记录）。
   - `contentType` 支持 6 种，看板自动美化渲染：`plaintext`（纯文本，带强调线的段落）、`markdown`（自动渲染标题/粗斜体/代码/引用/列表/表格）、`html`（原生 HTML）、`csv`（表格）、`list`（编号列表）、`json`（语法着色的 JSON）。
 - 每次本插件工具调用都会自动记入工具日志，可在 Agent 卡片的「工具日志」入口查看。
 

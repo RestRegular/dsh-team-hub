@@ -273,6 +273,10 @@ function createStore() {
       const ids = new Set(board.agents.filter((a) => a.workspaceId === workspaceId).map((a) => a.id))
       return list.filter((p) => ids.has(p.agentId))
     },
+    findPanel(id) {
+      board.panels = Array.isArray(board.panels) ? board.panels : []
+      return board.panels.find((p) => p.id === id)
+    },
     removePanel(id) {
       board.panels = Array.isArray(board.panels) ? board.panels : []
       const i = board.panels.findIndex((p) => p.id === id)
@@ -599,8 +603,9 @@ function registerTools(ctx, store) {
     }),
     defineTool({
       name: 'team_hub_submit_panel',
-      description: 'Agent 提交看板内容：把数据/正文或自写渲染代码提交到团队看板，前端按 contentType 自动美化渲染。',
+      description: 'Agent 提交或更新看板内容：把数据/正文或自写渲染代码提交到团队看板，前端按 contentType 自动美化渲染。带 id 时更新自己已提交的那条记录。',
       parameters: {
+        id: { type: 'string', description: '要更新的看板记录 id（可选）。提供时更新该记录，仅允许更新属于自己的记录；省略则新建。' },
         name: { type: 'string', description: 'Agent 名称或 id（可选，默认用调用方）' },
         title: { type: 'string', description: '标签页标题（可选，缺省用 Agent 名称）' },
         template: {
@@ -633,8 +638,15 @@ function registerTools(ctx, store) {
         const caller = callerSession && store.findBySession(callerSession)
         const resolved = resolveAgent(args.name) || caller
         if (!resolved) return '未找到目标 Agent：请确认 name 是否正确，或由画布 Agent 直接调用（无需 name）。'
+        // 带 id 时更新：只允许更新属于自己的记录，避免 Agent 篡改他人看板。
+        if (args.id) {
+          const existing = store.findPanel(args.id)
+          if (!existing) return `未找到看板记录 ${args.id}（无法更新）。`
+          if (existing.agentId !== resolved.id) return `无权更新该看板记录：它属于其它 Agent。`
+        }
         const template = ['none', 'status', 'metrics', 'progress', 'custom'].includes(args.template) ? args.template : 'none'
         const panel = store.submitPanel({
+          id: args.id,
           agentId: resolved.id,
           agentName: resolved.name,
           title: args.title || resolved.name,
@@ -644,7 +656,7 @@ function registerTools(ctx, store) {
           renderCode: args.renderCode,
           layout: args.layout,
         })
-        return `面板内容已提交：${panel.title} (id=${panel.id}, 类型=${panel.contentType}, template=${panel.template})。团队看板可见。`
+        return `面板内容已${args.id ? '更新' : '提交'}：${panel.title} (id=${panel.id}, 类型=${panel.contentType}, template=${panel.template})。团队看板可见。`
       },
     }),
   ]
