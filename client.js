@@ -54,6 +54,7 @@
         '{identity}',
         '{duties}',
         '{permissions}',
+        '{restore}',
         '请确认已了解上述设定，等待团队协作消息。',
       ].join('\n')
       let initTemplate = DEFAULT_INIT_TEMPLATE
@@ -73,7 +74,7 @@
         if (base === 'working') return 'idle'
         return base
       }
-      function initText(agent) {
+      function initText(agent, restoreText) {
         const parts = []
         if (agent.identity) parts.push(`身份：${agent.identity}`)
         if (agent.duties) parts.push(`职责边界：${agent.duties}`)
@@ -90,6 +91,7 @@
           .replace(/\{identity\}/g, agent.identity || '')
           .replace(/\{duties\}/g, agent.duties || '')
           .replace(/\{permissions\}/g, parts.filter(Boolean).join('\n'))
+          .replace(/\{restore\}/g, restoreText?.trim() || '')
           .split(/\r?\n/).filter((line) => line.trim() !== '').join('\n')
       }
 
@@ -1965,22 +1967,17 @@
             const newSid = await ctx.sessions.create({ workspaceId: ws })
             await renameTeamSession(ctx, newSid, agent.name)
             notify('新会话已创建，正在恢复进度…')
-            // 6) 新会话先重发 Agent 设定与职责边界（与「实例化」一致），再发恢复进度提示词，
-            //    最后把旧会话未处理的排队消息按原顺序重发（统一按 queue 投递，保证顺序确定）。
+            // 6) 新会话只发一条初始化消息：Agent 设定 + 职责边界 + 恢复进度提示词（{restore} 占位符合并），
+            //    不再单独发第二条恢复提示词。恢复提示词通过 initText 的 restoreText 参数注入模板。
             //    设定必须重发：宿主侧 agent/created 软注入按 sessionId 找卡片，此时卡片还绑着旧会话，
             //    不会命中，所以设定只能靠这里显式发送，否则新会话的 Agent 不知道自己是谁、该做什么。
             await ctx.sessions.using(newSid, { source: 'teamHub' }, async (ref) => {
               await ref.ready
-              trace('重新发送 Agent 设定与职责边界')
+              trace('发送初始化设定（含恢复进度）')
               const initRes = await ref.binding.session.prompt(
-                [{ type: 'text', text: initText(agent) }], 'queue', undefined, crypto.randomUUID())
-              if (initRes && initRes.ok === false) throw new Error(initRes.error?.message || '重新发送设定失败')
-              trace('发送恢复进度提示词')
-              const msgs = [{ type: 'text', text: restoreText?.trim() || t('defaultRestorePrompt') }]
-              const res = await ref.binding.session.prompt(msgs, 'queue', undefined, crypto.randomUUID())
-              if (res && res.ok === false) throw new Error(res.error?.message || '恢复提示词发送失败')
-              // 6b) 重发旧会话未处理的排队消息（按原顺序，均按 queue 投递，
-              //     避免 steer 插到 init/restore 之前，保证新会话里处理顺序确定）。
+                [{ type: 'text', text: initText(agent, restoreText || t('defaultRestorePrompt')) }], 'queue', undefined, crypto.randomUUID())
+              if (initRes && initRes.ok === false) throw new Error(initRes.error?.message || '发送初始化设定失败')
+              // 6b) 重发旧会话未处理的排队消息（按原顺序，均按 queue 投递，保证顺序确定）。
               if (pending.length) {
                 trace(`重发 ${pending.length} 条排队消息`)
                 for (const item of pending) {
@@ -2230,7 +2227,7 @@
           boundWorkspace: '已绑定工作区', globalWorkspace: '全局视图（未绑定工作区）',
           basicTab: '基本设定', refreshTab: '进度提示词', permTab: '权限边界', sessionTab: '会话设置',
           settings: '设置', presetTab: '预设', generalTab: '通用设置', otherTab: '其它', presetHint: '每个预设是一张卡片，可新建、编辑、删除；改动会自动保存。新建/编辑 Agent 时可在下拉框选择并二次编辑。',
-          initTemplateLabel: '实例化首句提示词模板', initTemplateHint: 'Agent 实例化/刷新实例时发送的第一句话模板。可用占位符：{name}（Agent 名称）、{identity}（身份）、{duties}（职责）、{permissions}（权限设定）。改动自动保存。',
+          initTemplateLabel: '实例化首句提示词模板', initTemplateHint: 'Agent 实例化/刷新实例时发送的唯一一条初始化消息模板。可用占位符：{name}（Agent 名称）、{identity}（身份）、{duties}（职责）、{permissions}（权限设定）、{restore}（恢复进度提示词，仅刷新实例时注入）。刷新时不再单独发第二条恢复提示词。改动自动保存。',
           resetDefault: '恢复默认模板',
           autoSaved: '改动已自动保存', saving: '正在保存…', saveFailed: '保存失败', loading: '加载中…',
           presetIdentity: '身份设定', presetDuties: '职责边界', presetSave: '保存进度提示词', presetRestore: '恢复进度提示词', settingsOtherHint: '其它设置（预留）。',
@@ -2266,7 +2263,7 @@
           boundWorkspace: 'Bound workspace', globalWorkspace: 'Global view (no workspace)',
           basicTab: 'Basic', refreshTab: 'Progress prompts', permTab: 'Permissions', sessionTab: 'Session',
           settings: 'Settings', presetTab: 'Presets', generalTab: 'General', otherTab: 'Other', presetHint: 'Each preset is a card you can create, edit and delete; changes are saved automatically. Pick one in the agent form dropdown and edit it further.',
-          initTemplateLabel: 'Instantiation prompt template', initTemplateHint: 'The first message sent when an Agent is instantiated or refreshed. Placeholders: {name}, {identity}, {duties}, {permissions}. Changes save automatically.',
+          initTemplateLabel: 'Instantiation prompt template', initTemplateHint: 'The only init message sent when an Agent is instantiated or refreshed. Placeholders: {name}, {identity}, {duties}, {permissions}, {restore} (restore-progress text, injected only on refresh). No separate restore message is sent. Changes save automatically.',
           resetDefault: 'Restore default',
           autoSaved: 'Changes saved automatically', saving: 'Saving…', saveFailed: 'Save failed', loading: 'Loading…',
           presetIdentity: 'Identity', presetDuties: 'Responsibilities', presetSave: 'Save-progress prompt', presetRestore: 'Restore-progress prompt', settingsOtherHint: 'Other settings (reserved).',
