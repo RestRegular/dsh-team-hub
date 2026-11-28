@@ -884,27 +884,27 @@
       }
 
       /** 刷新实例弹窗：设置保存/恢复进度提示词，把 Agent 换绑到新会话。 */
-      function RefreshModal({ agent, t, busy, onClose, onRun }) {
+      function RefreshModal({ agent, t, onClose, onRun }) {
         const [saveText, setSaveText] = useState(agent.savePrompt || t('defaultSavePrompt'))
         const [restoreText, setRestoreText] = useState(agent.restorePrompt || t('defaultRestorePrompt'))
-        return h('div', { className: 'th-overlay', onPointerDown: (e) => { if (e.target === e.currentTarget && !busy) onClose() } },
+        // 手动刷新不阻塞：点「开始」立即关闭弹窗，刷新转入后台排队执行。
+        const submit = () => { onRun({ saveText, restoreText }); onClose() }
+        return h('div', { className: 'th-overlay', onPointerDown: (e) => { if (e.target === e.currentTarget) onClose() } },
           h('div', { className: 'th-modal' },
             h('h3', null, `${t('refreshInstance')} · ${agent.name}`),
             h('div', { className: 'th-bind' }, t('refreshHint')),
             h('div', { className: 'th-field' },
               h('label', null, t('savePrompt')),
-              h('textarea', { className: 'th-textarea', value: saveText, onChange: (e) => setSaveText(e.target.value), disabled: busy }),
+              h('textarea', { className: 'th-textarea', value: saveText, onChange: (e) => setSaveText(e.target.value) }),
             ),
             h('div', { className: 'th-field' },
               h('label', null, t('restorePrompt')),
-              h('textarea', { className: 'th-textarea', value: restoreText, onChange: (e) => setRestoreText(e.target.value), disabled: busy }),
+              h('textarea', { className: 'th-textarea', value: restoreText, onChange: (e) => setRestoreText(e.target.value) }),
             ),
+            h('div', { className: 'th-hint' }, t('refreshBackgroundHint')),
             h('div', { className: 'th-modal-foot' },
-              h('button', { className: 'th-btn', onClick: onClose, disabled: busy }, t('cancel')),
-              h('button', {
-                className: 'th-btn primary', disabled: busy,
-                onClick: () => onRun({ saveText, restoreText }),
-              }, busy ? t('refreshing') : t('startRefresh')),
+              h('button', { className: 'th-btn', onClick: onClose }, t('cancel')),
+              h('button', { className: 'th-btn primary', onClick: submit }, t('startRefresh')),
             ),
           ),
         )
@@ -1556,7 +1556,6 @@
         const [form, setForm] = useState(null)
         const [composer, setComposer] = useState(null)
         const [refreshing, setRefreshing] = useState(null)
-        const [refreshBusy, setRefreshBusy] = useState(false)
         const [logAgent, setLogAgent] = useState(undefined) // undefined=不显示, null=全部, 对象=某 Agent
         const [view, setView] = useState('list') // 'list' 首页 | 'canvas' 团队画布 | 'board' 团队看板 | 'settings' 设置页
         const [presets, setPresets] = useState(null)
@@ -1842,10 +1841,23 @@
           } catch (e) { notify(`实例化失败: ${e.message}`) }
         }
 
+        // 手动刷新是后台待处理任务：按 Agent 串行执行，避免同一 Agent 并发刷新互相踩踏；
+        // 不阻塞 UI，也不阻塞发消息（刷新期间的消息由宿主 sessionPrompt 暂存）。
+        const manualRefreshQueueRef = useRef(new Map()) // agentId -> Promise（链式排队）
+        const queueManualRefresh = (agent, params) => {
+          if (!agent?.sessionId) { notify('该 Agent 还未实例化'); return }
+          const key = agent.id
+          const prev = manualRefreshQueueRef.current.get(key) || Promise.resolve()
+          const next = prev.catch(() => {}).then(() => runRefresh(agent, params))
+          manualRefreshQueueRef.current.set(key, next)
+          next.finally(() => {
+            if (manualRefreshQueueRef.current.get(key) === next) manualRefreshQueueRef.current.delete(key)
+          })
+        }
+
         /** 刷新实例：旧会话发保存进度→等其跑完→读未处理排队消息→归档→建新会话→重发设定→发恢复进度→重发排队消息→重绑。 */
         const runRefresh = async (agent, { saveText, restoreText }) => {
-          if (!agent?.sessionId) { notify('该 Agent 还未实例化'); setRefreshing(null); return }
-          setRefreshBusy(true)
+          if (!agent?.sessionId) { notify('该 Agent 还未实例化'); return }
           const oldSid = agent.sessionId
           const ws = agent.workspaceId || workspaceId
           let step = 'start'
@@ -1926,7 +1938,6 @@
             const replayNote = replay ? `，重放暂存消息 插话${replay.steer}条/排队${replay.queue}条` : ''
             log(`<b>${agent.name}</b> 已刷新实例并恢复进度${pending.length ? `，转移 ${pending.length} 条排队消息` : ''}${replayNote}`)
             notify('刷新实例完成')
-            setRefreshing(null)
             await refresh()
           } catch (e) {
             const msg = `刷新失败（${step}）: ${e?.message || e}`
@@ -1941,7 +1952,6 @@
                 try { await api('/refresh-hold/cancel', { method: 'POST', body: { sessionId: oldSid } }) } catch {}
               }
             }
-            setRefreshBusy(false)
           }
         }
 
@@ -2139,7 +2149,7 @@
           error ? h('div', { className: 'th-toast show', style: { color: 'var(--dsw-alias-state-error-primary)' } }, error) : null,
           form !== null ? h(AgentForm, { agent: form.id ? form : null, t, lang, catalog: permissionCatalog, presets, workspaceTitle, onClose: () => setForm(null), onSave: saveAgent }) : null,
           composer ? h(Composer, { agent: composer.agent, t, onClose: () => setComposer(null), onSend: (text, mode) => sendMessage(composer.agent, text, mode) }) : null,
-          refreshing ? h(RefreshModal, { agent: refreshing, t, busy: refreshBusy, onClose: () => setRefreshing(null), onRun: (p) => runRefresh(refreshing, p) }) : null,
+          refreshing ? h(RefreshModal, { agent: refreshing, t, onClose: () => setRefreshing(null), onRun: (p) => queueManualRefresh(refreshing, p) }) : null,
           logAgent !== undefined ? h(ToolLogPanel, { t, agent: logAgent, onClose: () => setLogAgent(undefined) }) : null,
         )
       }
@@ -2169,6 +2179,7 @@
           sendQueue: '排队发送', sendSteer: '插话发送',
           teamBoard: '团队看板', toolLogs: '工具调用日志', allAgents: '全部 Agent', noLogs: '暂无工具调用日志',
           refreshInstance: '刷新实例', refreshHint: '旧会话先按「保存进度提示词」收尾，等运行结束后自动归档；旧会话里还没处理的排队消息会自动转移到新会话；新会话会重新发送 Agent 的设定与职责边界，再发送「恢复进度提示词」。',
+          refreshBackgroundHint: '点击「开始刷新」后弹窗会立即关闭，刷新在后台执行，不阻塞你继续发送消息。',
           savePrompt: '保存进度提示词', restorePrompt: '恢复进度提示词',
           defaultSavePrompt: '请总结当前进度与待办，写入你的记忆，方便在新会话中恢复。完成后回复“已保存”。',
           defaultRestorePrompt: '请从记忆中恢复之前的进度与待办，继续工作。',
@@ -2202,6 +2213,7 @@
           sendQueue: 'Queue', sendSteer: 'Interject',
           teamBoard: 'Team board', toolLogs: 'Tool call logs', allAgents: 'All agents', noLogs: 'No tool call logs',
           refreshInstance: 'Refresh instance', refreshHint: 'The old session wraps up with the save-progress prompt, then is archived; any unprocessed queued messages are transferred to the new session, which re-sends the agent identity and responsibilities, then receives the restore-progress prompt.',
+          refreshBackgroundHint: 'The dialog closes immediately after you click Start; refresh runs in the background and does not block you from sending messages.',
           savePrompt: 'Save-progress prompt', restorePrompt: 'Restore-progress prompt',
           defaultSavePrompt: 'Summarize your current progress and TODOs into memory so a new session can resume. Reply "saved" when done.',
           defaultRestorePrompt: 'Resume your previous progress and TODOs from memory, then continue working.',
