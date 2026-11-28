@@ -17,11 +17,19 @@
       const PANEL_ID = 'team-hub'
       const NS = 'teamHub'
       const API = '/team-hub/api'
+      // 轻量事件总线：把 useRemoteNotices 等子 hook 捕获的协作事件送到画布的「协作动态」。
+      const collabBus = {
+        listeners: new Set(),
+        emit(ev) { for (const l of Array.from(this.listeners)) { try { l(ev) } catch {} } },
+        on(l) { this.listeners.add(l); return () => this.listeners.delete(l) },
+      }
       const TAB_KIND = 'team-hub-canvas'
       const TAB_ID = '@restregular/dsh-team-hub/canvas'
       let boundWorkspace = null
       let boundWorkspaceTitle = ''
       let sidebarRightSvc = null
+      // 进入主面板时的默认视图：侧栏入口 → 缩略图画布列表；工作区右键菜单 → 直接进该画布。
+      let entryView = 'list'
 
       /* ------------------------------------------------------------- 数据 */
       async function api(path, options = {}) {
@@ -77,6 +85,9 @@
           .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '')
           .replace(/^\s*以下是(?:本项目|与)[\s\S]*?(?:记忆摘要|相关的记忆)/gm, '')
           .trim()
+      }
+      function escapeHtml(s) {
+        return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
       }
       function parseEvent(ev) {
         if (!ev) return null
@@ -144,6 +155,7 @@
               ? `审批请求：${payload.toolName || ''}${payload.reason ? ` — ${payload.reason}` : ''}`
               : `提问：${(payload.questions || []).map((q) => q.question || q.title || '').join(' / ')}`
             setNotices((m) => ({ ...m, [sid]: [...(m[sid] || []), { kind, text, ts: Date.now() }].slice(-8) }))
+            collabBus.emit({ kind: 'notice', sessionId: sid, noticeKind: kind, text })
           }
           try {
             const offA = ctx.remote.$on('approval/request', (p) => push('approval', p))
@@ -201,7 +213,7 @@
 .th-thumb.on { border-color:var(--dsw-alias-brand-primary); box-shadow:0 0 0 2px color-mix(in srgb, var(--dsw-alias-brand-primary) 28%, transparent); }
 .th-thumb-title { display:flex; align-items:center; gap:6px; font-size:12px; font-weight:650; margin-bottom:8px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .th-thumb-title svg { flex:0 0 auto; color:var(--dsw-alias-brand-primary); }
-.th-thumb-canvas { display:block; width:100%; height:92px; border-radius:8px; overflow:hidden; background-color:var(--dsw-alias-bg-base); background-image:linear-gradient(to right, var(--dsw-alias-border-l1) 1px, transparent 1px), linear-gradient(to bottom, var(--dsw-alias-border-l1) 1px, transparent 1px); background-size:12px 12px; border:1px solid var(--dsw-alias-border-l1); }
+.th-thumb-canvas { position:relative; display:block; width:100%; height:92px; border-radius:8px; overflow:hidden; background-color:var(--dsw-alias-bg-base); background-image:linear-gradient(to right, var(--dsw-alias-border-l1) 1px, transparent 1px), linear-gradient(to bottom, var(--dsw-alias-border-l1) 1px, transparent 1px); background-size:12px 12px; border:1px solid var(--dsw-alias-border-l1); }
 .th-thumb-dot { position:absolute; border-radius:3px; background:var(--dsw-alias-brand-primary); opacity:.75; min-width:5px; min-height:5px; }
 .th-thumb-line { stroke:var(--dsw-alias-brand-primary); stroke-width:1; opacity:.4; }
 .th-thumb-meta { font-size:10px; color:var(--dsw-alias-label-secondary); margin-top:7px; }
@@ -758,8 +770,11 @@
         const sidebarWs = sidebarSessionId
           ? wsItems.find((w) => (w.sessionIds || []).includes(sidebarSessionId))
           : null
-        // 会话已绑定工作区时，侧栏直接进入该画布；否则显示缩略图概览。
-        const initialOverview = !!props.compact && !sidebarWs && !boundWorkspace
+        // 左侧栏入口（主面板）默认进入缩略图画布列表；仅「工作区右键 → 在团队中枢打开」直接进该画布。
+        // 右侧栏紧凑画布（点卡片气泡打开）保持原逻辑：有工作区上下文就直接显示画布，不显示列表。
+        const initialOverview = props.compact
+          ? (!sidebarWs && !boundWorkspace)
+          : (entryView === 'list')
         const boundWs = boundWorkspace
           ? wsItems.find((w) => w.workspaceId === boundWorkspace)
           : null
@@ -796,7 +811,7 @@
         const [showMessages, setShowMessages] = useState(true)
         const userNavigatedRef = useRef(false) // 用户是否手动点过缩略图/返回列表
         const [zoom, setZoom] = useState(props.compact ? 0.6 : 1)
-        const showCanvas = !(props.compact && overviewMode)
+        const showCanvas = !overviewMode
         const [pan, setPan] = useState({ x: 60, y: 60 })
         const [panning, setPanning] = useState(false)
         const dragRef = useRef(null)
@@ -818,21 +833,86 @@
         }, [workspaceId])
         useEffect(() => { refresh(); refreshRemoved() }, [refresh, refreshRemoved])
         useEffect(() => { if (workspaceId) { refresh(); refreshRemoved() } }, [workspaceId, refresh, refreshRemoved])
-        // 概览缩略图：拉整份看板，按工作区分组渲染。
+        // 轮询看板：Agent 通过 team_hub_send 等工具产生的协作消息不会自动推给面板，
+        // 定时拉取是新消息/动画能被监控到的前提。即使「隐藏动态」也继续轮询，
+        // 这样重新显示时能看到隐藏期间发生的全部协作，而不是只从显示那一刻开始记录。
+        useEffect(() => {
+          const id = setInterval(() => { if (workspaceId) refresh() }, 2500)
+          return () => clearInterval(id)
+        }, [refresh, workspaceId])
+        // 概览缩略图：拉整份看板，按工作区分组渲染（主面板与侧栏都需要）。
         const refreshAll = useCallback(async () => {
-          if (!props.compact) return
           try { setAllBoards(await api('/state')) } catch {}
-        }, [props.compact])
+        }, [])
         useEffect(() => { refreshAll() }, [refreshAll])
 
-        // 会话绑定的工作区可能后加载完成（snapshot phase ready 后才有）；用户未手动导航时自动进入该画布。
-        const sidebarWsId = sidebarWs?.workspaceId
+        // 协作动态监控：board 里的消息/任务发生变化时，把每一条新协作记入动态，
+        // 并给每条「Agent→Agent 沟通」触发一次画布传递动画（这才是完整的消息传递监控）。
+        const seenCollabRef = useRef(null) // null=尚未初始化（跳过历史），之后为 id 集合
+        // 切换工作区时重置，避免把新工作区的历史消息当成新协作刷进动态。
+        useEffect(() => { seenCollabRef.current = null }, [workspaceId])
         useEffect(() => {
-          if (props.compact && !userNavigatedRef.current && sidebarWsId) {
-            setSelectedWsId(sidebarWsId)
-            setOverviewMode(false)
+          if (!board) return
+          const msgs = [...(board.messages || []), ...(board.tasks || [])]
+            .filter((m) => m && m.id)
+            .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))
+          const ids = new Set(msgs.map((m) => m.id))
+          if (seenCollabRef.current === null) {
+            // 首次加载：只记录已有 id，不把历史消息刷进动态。
+            seenCollabRef.current = ids
+            return
           }
-        }, [props.compact, sidebarWsId])
+          const fresh = msgs.filter((m) => !seenCollabRef.current.has(m.id))
+          if (!fresh.length) { seenCollabRef.current = ids; return }
+          const agents = board.agents || []
+          const nameOf = (id) => {
+            const a = agents.find((x) => x.id === id)
+            return a ? `${a.icon || '🤖'} ${a.name}` : (id === 'agent' ? 'Agent' : (id || '面板'))
+          }
+          for (const m of fresh) {
+            const fromName = nameOf(m.from), toName = nameOf(m.to)
+            const kind = m.kind === 'task' || (m.text || '').startsWith('【团队任务') ? '派任务' : '消息'
+            setActivity((a) => [{
+              id: 'collab-' + m.id,
+              text: `${escapeHtml(fromName)} → ${escapeHtml(toName)} <b>${kind}</b>：${escapeHtml(String(m.text || '').slice(0, 160))}`,
+              at: new Date(m.createdAt || Date.now()).toLocaleTimeString(),
+            }, ...a].slice(0, 40))
+            // 目标是画布上的 Agent 就画传递动画：from 是画布上的 Agent 则从它出发，
+            // 面板/外部发来的消息从画布左上角飞入——覆盖所有消息传递路径。
+            if (agents.some((a) => a.id === m.to)) {
+              setPulses((p) => [...p, { id: 'p-' + m.id, from: m.from, to: m.to }])
+              setTimeout(() => setPulses((p) => p.filter((x) => x.id !== 'p-' + m.id)), 1400)
+            }
+          }
+          seenCollabRef.current = ids
+        }, [board])
+        // 远端审批/提问也进协作动态。
+        useEffect(() => collabBus.on((ev) => {
+          if (ev.kind !== 'notice') return
+          setActivity((a) => [{
+            id: 'notice-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+            text: `<b>${ev.noticeKind === 'approval' ? '审批请求' : '用户提问'}</b>：${escapeHtml(ev.text)}`,
+            at: new Date().toLocaleTimeString(),
+          }, ...a].slice(0, 40))
+        }), [])
+
+        // 侧栏入口（含从会话打开的侧栏画布）一律以缩略图列表为起点；
+        // 只有用户点选缩略图才进入具体画布，不再因会话/工作区异步加载而自动跳出列表。
+        // sidebarWsId 保留给「全画布」按钮定位当前会话所属工作区，见下方 workspace 派生。
+        // keyed main 槽切换 panel 不会卸载组件：重新进入主面板时按 entryView 复位视图。
+        useEffect(() => {
+          if (props.compact) return
+          const info = ctx?.layout?.panelInfo
+          if (!info?.subscribe) return
+          const read = () => {
+            if (info.getSnapshot().activePanelId === PANEL_ID) {
+              setOverviewMode(entryView !== 'canvas')
+              userNavigatedRef.current = false
+            }
+          }
+          read()
+          return info.subscribe(read)
+        }, [ctx, props.compact])
 
         useEffect(() => {
           const src = ctx?.workspaces?.list
@@ -1061,9 +1141,8 @@
         const sendMessage = async (agent, text) => {
           setComposer(null)
           try {
-            await api('/message', { method: 'POST', body: { from: '团队面板', to: agent.id, text } })
-            setPulses((p) => [...p, { id: Math.random().toString(36).slice(2), from: null, to: agent.id }])
-            setTimeout(() => setPulses((p) => p.slice(1)), 1200)
+            await api('/message', { method: 'POST', body: { from: 'panel', to: agent.id, text } })
+            // 动画与动态由 board 消息监控统一触发，避免重复。
             log(`发消息 → <b>${agent.name}</b>`)
             notify('消息已送达')
             await refresh()
@@ -1104,13 +1183,13 @@
               h('svg', { width: 13, height: 13, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'aria-hidden': true },
                 h('path', { d: 'M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z' }),
               ),
-              props.compact && overviewMode ? t('allWorkspaces') || '全部工作区'
+              overviewMode ? t('allWorkspaces') || '全部工作区'
                 : (workspaceId ? (workspaceTitle || t('boundWorkspace')) : t('globalWorkspace')),
             ),
             h('span', { className: 'th-sub' }, props.compact ? '' : `${agents.length} 个 Agent · Ctrl+滚轮缩放`),
             h('span', { className: 'th-spacer' }),
-            // 侧栏在「画布模式」才显示返回缩略图列表的按钮；概览模式下本来就在列表里。
-            props.compact && !overviewMode
+            // 画布模式下才显示「返回画布列表」；全画布与侧栏都需要，概览模式下本来就在列表里。
+            !overviewMode
               ? h('button', {
                   className: 'th-btn',
                   title: t('backToList') || '返回画布列表',
@@ -1125,6 +1204,7 @@
                 const ws = wsItems.find((w) => w.workspaceId === (selectedWsId || workspaceId))
                   || (boundWorkspace ? wsItems.find((w) => w.workspaceId === boundWorkspace) : null)
                 if (ws) { boundWorkspace = ws.workspaceId; boundWorkspaceTitle = ws.displayTitle || ws.title || '' }
+                entryView = 'canvas'
                 ctx.layout?.selectPanel?.(PANEL_ID)
               },
             }, `⤢ ${props.compact ? (t('expandCanvasShort') || '全画布') : (t('expandCanvas') || '切回整个画布')}`) : null,
@@ -1143,10 +1223,10 @@
             !props.compact ? h('button', { className: 'th-btn', onClick: () => { refresh(); refreshRemoved() } }, t('refresh')) : null,
             !props.compact ? h('button', { className: 'th-btn primary', onClick: () => setForm({}) }, t('newAgent')) : null,
           ),
-          props.compact && overviewMode
+          overviewMode
             ? h(ThumbnailGrid, {
                 workspaces: wsItems, allBoards, currentId: workspaceId,
-                onPick: (id) => { userNavigatedRef.current = true; setSelectedWsId(id); setOverviewMode(false) },
+                onPick: (id) => { userNavigatedRef.current = true; boundWorkspace = id; setSelectedWsId(id); setOverviewMode(false) },
               })
             : h('div', { className: 'th-canvas', ref: canvasRef },
             h('div', { className: 'th-stage' },
@@ -1160,9 +1240,15 @@
                   pulses.map((pl) => {
                     const to = byId[pl.to]
                     if (!to) return null
+                    const from = pl.from ? byId[pl.from] : null
                     const x2 = to.x + CARD_W / 2, y2 = to.y - 22
-                    return h('circle', { key: pl.id, className: 'th-packet', r: 5 },
-                      h('animateMotion', { dur: '.9s', fill: 'freeze', path: `M 1200 30 Q ${(1200 + x2) / 2} ${Math.min(30, y2) - 80} ${x2} ${y2}` }),
+                    // 起点：Agent→Agent 用来源卡片的上边中点；面板/外部发消息从画布左上角外飞入。
+                    const x1 = from ? from.x + CARD_W / 2 : 20
+                    const y1 = from ? from.y : 20
+                    const cx = (x1 + x2) / 2
+                    const cy = Math.min(y1, y2) - 90
+                    return h('circle', { key: pl.id, className: 'th-packet', r: 6 },
+                      h('animateMotion', { dur: '.9s', fill: 'freeze', path: `M ${x1} ${y1} Q ${cx} ${cy} ${x2} ${y2}` }),
                     )
                   }),
                 ),
@@ -1245,6 +1331,14 @@
         const t = ctx.locale.bind(NS)
         const openSession = (id) => { if (id) ctx.uiWorkspace?.openSession(id) }
 
+        // 每次离开主面板就把入口默认视图重置为「缩略图列表」；
+        // 只有「工作区右键 → 在团队中枢打开」会把 entryView 设为 canvas 后立刻进入。
+        try {
+          ctx.effect(() => ctx.layout.panelInfo.subscribe(() => {
+            if (ctx.layout.panelInfo.getSnapshot().activePanelId !== PANEL_ID) entryView = 'list'
+          }), 'team-hub: reset entry view')
+        } catch (err) { console.warn('[team-hub] panelInfo subscribe failed:', err?.message) }
+
         // 侧边栏右栏画布：点击卡片后中央切回原生会话、画布缩到右栏。
         ctx.inject(['sidebarRight'], (svc) => { sidebarRightSvc = svc.get('sidebarRight') })
         ctx.inject(['sidebarRightTabs'], (svc) => {
@@ -1280,6 +1374,7 @@
                 run: () => {
                   boundWorkspace = workspaceId
                   boundWorkspaceTitle = displayTitle
+                  entryView = 'canvas'
                   ctx.layout?.selectPanel(PANEL_ID)
                 },
               }],
