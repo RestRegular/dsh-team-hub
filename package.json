@@ -1,6 +1,6 @@
 {
   "name": "@restregular/dsh-team-hub",
-  "version": "0.3.11",
+  "version": "0.4.0",
   "description": "DSH 团队中枢：画布式 Agent 协作看板，支持跨会话派发任务、消息传递与权限边界管理。",
   "icon": "./icon.svg",
   "type": "module",

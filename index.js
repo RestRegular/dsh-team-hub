@@ -34,7 +34,13 @@ function boardPath() {
 }
 
 function defaultBoard() {
-  return { version: 1, agents: [], removed: [], messages: [], tasks: [], toolLogs: [], publicTasks: [], updatedAt: 0 }
+  return {
+    version: 1, agents: [], removed: [], messages: [], tasks: [], toolLogs: [], panels: [],
+    // 预设：Agent 设定 / 职责边界 / 保存与恢复进度提示词，供新建 Agent 与高级设定下拉选择。
+    presets: { identity: [], duties: [], savePrompt: [], restorePrompt: [] },
+    settings: {},
+    updatedAt: 0,
+  }
 }
 
 function loadBoard(file) {
@@ -49,7 +55,14 @@ function loadBoard(file) {
       messages: Array.isArray(parsed.messages) ? parsed.messages : [],
       tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
       toolLogs: Array.isArray(parsed.toolLogs) ? parsed.toolLogs : [],
-      publicTasks: Array.isArray(parsed.publicTasks) ? parsed.publicTasks : [],
+      panels: Array.isArray(parsed.panels) ? parsed.panels : [],
+      presets: {
+        identity: Array.isArray(parsed.presets?.identity) ? parsed.presets.identity : [],
+        duties: Array.isArray(parsed.presets?.duties) ? parsed.presets.duties : [],
+        savePrompt: Array.isArray(parsed.presets?.savePrompt) ? parsed.presets.savePrompt : [],
+        restorePrompt: Array.isArray(parsed.presets?.restorePrompt) ? parsed.presets.restorePrompt : [],
+      },
+      settings: parsed.settings && typeof parsed.settings === 'object' && !Array.isArray(parsed.settings) ? parsed.settings : {},
       updatedAt: Number(parsed.updatedAt) || 0,
     }
   } catch (error) {
@@ -75,6 +88,7 @@ function createStore() {
       const ids = new Set(copy.agents.map((a) => a.id))
       copy.messages = copy.messages.filter((m) => ids.has(m.from) || ids.has(m.to))
       copy.tasks = copy.tasks.filter((t) => ids.has(t.from) || ids.has(t.to))
+      copy.panels = copy.panels.filter((p) => ids.has(p.agentId))
     }
     return copy
   }
@@ -82,6 +96,21 @@ function createStore() {
   const findBySession = (sessionId) => board.agents.find((a) => a.sessionId === sessionId)
   return {
     file, snapshot, save, findAgent, findBySession,
+    getSettings() {
+      return { presets: JSON.parse(JSON.stringify(board.presets || {})), settings: JSON.parse(JSON.stringify(board.settings || {})) }
+    },
+    setSettings({ presets, settings }) {
+      if (presets && typeof presets === 'object') {
+        for (const key of ['identity', 'duties', 'savePrompt', 'restorePrompt']) {
+          if (Array.isArray(presets[key])) board.presets[key] = presets[key]
+            .filter((x) => typeof x === 'string' && x.trim()).slice(0, 100)
+            .map((x) => ({ label: String(x).split('\n')[0].slice(0, 40) || '预设', value: String(x).slice(0, 4000) }))
+        }
+      }
+      if (settings && typeof settings === 'object') board.settings = { ...board.settings, ...settings }
+      save()
+      return this.getSettings()
+    },
     upsertAgent(input) {
       const id = String(input.id || randomUUID())
       const existing = findAgent(id)
@@ -197,34 +226,49 @@ function createStore() {
       const list = Array.isArray(board.toolLogs) ? board.toolLogs : []
       return agentId ? list.filter((l) => l.agentId === agentId) : list.slice()
     },
-    /** 公开团队任务（对所有 Agent 可见）。 */
-    listPublicTasks() {
-      board.publicTasks = Array.isArray(board.publicTasks) ? board.publicTasks : []
-      return board.publicTasks.slice()
-    },
-    setPublicTask({ id, title, detail, status, ownerId }) {
-      board.publicTasks = Array.isArray(board.publicTasks) ? board.publicTasks : []
-      const tid = id || randomUUID()
-      const existing = board.publicTasks.find((t) => t.id === tid)
-      const task = {
-        id: tid,
-        title: String(title ?? existing?.title ?? '未命名任务').slice(0, 200),
-        detail: String(detail ?? existing?.detail ?? '').slice(0, 8000),
-        status: String(status ?? existing?.status ?? 'open'),
-        ownerId: ownerId ?? existing?.ownerId ?? null,
+    /** Agent 提交到看板的内容（按 Agent 标签页隔离，前端按 agentId 分组）。 */
+    submitPanel({ id, agentId, agentName, title, template, content, renderCode, layout }) {
+      board.panels = Array.isArray(board.panels) ? board.panels : []
+      const pid = id || randomUUID()
+      const existing = id ? board.panels.find((p) => p.id === pid) : undefined
+      const safeLayout = (layout && typeof layout === 'object') ? {
+        x: Number.isFinite(layout.x) ? layout.x : (existing?.layout?.x ?? 0),
+        y: Number.isFinite(layout.y) ? layout.y : (existing?.layout?.y ?? 0),
+        width: Number.isFinite(layout.width) ? layout.width : (existing?.layout?.width ?? 320),
+        height: Number.isFinite(layout.height) ? layout.height : (existing?.layout?.height ?? 200),
+      } : (existing?.layout ?? { x: 0, y: 0, width: 320, height: 200 })
+      const panel = {
+        id: pid,
+        agentId: agentId ?? existing?.agentId ?? null,
+        agentName: String(agentName ?? existing?.agentName ?? '').slice(0, 120),
+        title: String(title ?? existing?.title ?? agentName ?? '面板').slice(0, 200),
+        template: ['none', 'status', 'metrics', 'progress', 'custom'].includes(template)
+          ? template : (existing?.template ?? 'none'),
+        content: String(content ?? existing?.content ?? '').slice(0, 20000),
+        // Agent 自写渲染代码只做纯展示存储，不在此执行；前端用 sandbox iframe 或安全渲染。
+        renderCode: String(renderCode ?? existing?.renderCode ?? '').slice(0, 20000),
+        layout: safeLayout,
         updatedAt: Date.now(),
         createdAt: existing?.createdAt ?? Date.now(),
       }
-      if (existing) Object.assign(existing, task)
-      else board.publicTasks.push(task)
+      if (existing) Object.assign(existing, panel)
+      else board.panels.push(panel)
+      if (board.panels.length > 500) board.panels.splice(0, board.panels.length - 500)
       save()
-      return task
+      return panel
     },
-    removePublicTask(id) {
-      board.publicTasks = Array.isArray(board.publicTasks) ? board.publicTasks : []
-      const i = board.publicTasks.findIndex((t) => t.id === id)
+    listPanels(workspaceId) {
+      board.panels = Array.isArray(board.panels) ? board.panels : []
+      const list = board.panels.slice()
+      if (!workspaceId) return list
+      const ids = new Set(board.agents.filter((a) => a.workspaceId === workspaceId).map((a) => a.id))
+      return list.filter((p) => ids.has(p.agentId))
+    },
+    removePanel(id) {
+      board.panels = Array.isArray(board.panels) ? board.panels : []
+      const i = board.panels.findIndex((p) => p.id === id)
       if (i < 0) return false
-      board.publicTasks.splice(i, 1)
+      board.panels.splice(i, 1)
       save()
       return true
     },
@@ -360,6 +404,8 @@ function mountApi(ctx, store) {
           if (path === '/state' && method === 'GET') {
             return writeJson(res, { ok: true, value: store.snapshot(url.searchParams.get('workspaceId') || undefined), file: store.file })
           }
+          if (path === '/settings' && method === 'GET') return writeJson(res, { ok: true, value: store.getSettings() })
+          if (path === '/settings' && method === 'POST') return writeJson(res, { ok: true, value: store.setSettings(await readBody(req)) })
           if (path === '/agent' && method === 'POST') return writeJson(res, { ok: true, value: store.upsertAgent(await readBody(req)) })
           if (path === '/agent' && method === 'DELETE') {
             const id = url.searchParams.get('id')
@@ -409,14 +455,14 @@ function mountApi(ctx, store) {
           if (path === '/tool-logs' && method === 'GET') {
             return writeJson(res, { ok: true, value: store.toolLogs(url.searchParams.get('agentId') || undefined) })
           }
-          if (path === '/public-tasks' && method === 'GET') {
-            return writeJson(res, { ok: true, value: store.listPublicTasks() })
+          if (path === '/panels' && method === 'GET') {
+            return writeJson(res, { ok: true, value: store.listPanels(url.searchParams.get('workspaceId') || undefined) })
           }
-          if (path === '/public-task' && method === 'POST') {
-            return writeJson(res, { ok: true, value: store.setPublicTask(await readBody(req)) })
+          if (path === '/panel' && method === 'POST') {
+            return writeJson(res, { ok: true, value: store.submitPanel(await readBody(req)) })
           }
-          if (path === '/public-task' && method === 'DELETE') {
-            return writeJson(res, { ok: true, value: store.removePublicTask(url.searchParams.get('id')) })
+          if (path === '/panel' && method === 'DELETE') {
+            return writeJson(res, { ok: true, value: store.removePanel(url.searchParams.get('id')) })
           }
           return writeJson(res, { ok: false, error: { message: '未知接口' } }, 404)
         } catch (error) {
@@ -543,29 +589,47 @@ function registerTools(ctx, store) {
       },
     }),
     defineTool({
-      name: 'team_hub_public_tasks',
-      description: '列出所有公开的团队任务（对所有 Agent 可见），含状态、负责人与详情。',
-      parameters: {},
-      output: jsonOut,
-      async execute() {
-        const tasks = store.listPublicTasks()
-        if (!tasks.length) return '目前没有公开团队任务。'
-        return tasks.map((t) => `[${t.status}] ${t.title}${t.ownerId ? ` (负责人 ${t.ownerId})` : ''}\n${t.detail}`).join('\n---\n')
-      },
-    }),
-    defineTool({
-      name: 'team_hub_set_public_task',
-      description: '创建或更新一条公开团队任务，让所有 Agent 都能在团队看板看到。提供 id 则更新，否则新建。',
+      name: 'team_hub_submit_panel',
+      description: 'Agent 提交看板内容：把数据/正文或自写渲染代码提交到画布上自己标签页的面板，前端按 Agent 分组展示。',
       parameters: {
-        id: { type: 'string', description: '任务 id（更新时提供，新建省略）' },
-        title: { type: 'string', required: true, description: '任务标题' },
-        detail: { type: 'string', description: '任务详情' },
-        status: { type: 'string', description: "状态：open / doing / done，默认 open" },
+        name: { type: 'string', description: 'Agent 名称或 id（可选，默认用调用方）' },
+        title: { type: 'string', description: '标签页标题（可选，缺省用 Agent 名称）' },
+        template: {
+          type: 'string',
+          enum: ['none', 'status', 'metrics', 'progress', 'custom'],
+          description: '模板名，默认 none；custom 允许 Agent 自己写渲染代码。',
+        },
+        content: { type: 'string', required: true, description: '提交的数据/正文' },
+        renderCode: { type: 'string', description: 'Agent 自写的渲染代码（HTML/CSS/JS），当 template=custom 时使用；只做纯展示，前端会用 sandbox iframe 或安全渲染，不执行脚本。' },
+        layout: {
+          type: 'object', additionalProperties: false,
+          properties: {
+            x: { type: 'number', description: '横坐标' },
+            y: { type: 'number', description: '纵坐标' },
+            width: { type: 'number', description: '宽度' },
+            height: { type: 'number', description: '高度' },
+          },
+          description: '可选，看板尺寸与位置 {x,y,width,height}。',
+        },
       },
       output: jsonOut,
-      async execute(args) {
-        const t = store.setPublicTask(args)
-        return `公开任务已保存：${t.title} (id=${t.id}, status=${t.status})。团队看板可见。`
+      async execute(args, exec) {
+        // 跟 team_hub_send 一样，优先用调用方会话解析真实 Agent；非画布 Agent 可用 name 指定。
+        const callerSession = exec?.agent?.session?.id
+        const caller = callerSession && store.findBySession(callerSession)
+        const resolved = resolveAgent(args.name) || caller
+        if (!resolved) return '未找到目标 Agent：请确认 name 是否正确，或由画布 Agent 直接调用（无需 name）。'
+        const template = ['none', 'status', 'metrics', 'progress', 'custom'].includes(args.template) ? args.template : 'none'
+        const panel = store.submitPanel({
+          agentId: resolved.id,
+          agentName: resolved.name,
+          title: args.title || resolved.name,
+          template,
+          content: args.content,
+          renderCode: args.renderCode,
+          layout: args.layout,
+        })
+        return `面板内容已提交：${panel.title} (id=${panel.id}, template=${panel.template})。看板可见。`
       },
     }),
   ]

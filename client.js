@@ -289,7 +289,8 @@
 .th-thumb-svg { position:absolute; inset:0; width:100%; height:100%; }
 .th-thumb-rect { fill:var(--dsw-alias-bg-layer-1); stroke:var(--dsw-alias-border-l2); stroke-width:3; }
 .th-thumb-avatar { fill:color-mix(in srgb, var(--dsw-alias-brand-primary) 30%, var(--dsw-alias-bg-layer-2)); }
-.th-thumb-label { fill:var(--dsw-alias-label-primary); font-size:22px; font-family:inherit; }
+.th-thumb-label { fill:var(--dsw-alias-label-primary); font-size:18px; font-family:inherit; }
+.th-thumb-emoji { font-size:32px; font-family:inherit; }
 .th-thumb-meta { font-size:10px; color:var(--dsw-alias-label-secondary); margin-top:7px; }
 .th-thumb-empty { display:flex; align-items:center; justify-content:center; height:100%; font-size:11px; color:var(--dsw-alias-label-secondary); opacity:.7; }
 .th-bar { display:flex; align-items:center; gap:10px; padding:10px 16px; border-bottom:1px solid var(--dsw-alias-border-l1); background:var(--dsw-alias-bg-layer-1); flex:0 0 auto; z-index:5; flex-wrap:wrap; }
@@ -413,6 +414,13 @@
 .th-task-add { display:flex; gap:6px; margin-bottom:8px; }
 .th-task-add .th-input { flex:1 1 auto; min-width:0; padding:5px 8px; font-size:11px; }
 .th-task-add .th-btn { flex:0 0 auto; padding:4px 10px; }
+.th-board-wide { width:min(94vw, 980px); height:min(86vh, 760px); display:flex; flex-direction:column; }
+.th-board-tabs { display:flex; gap:4px; flex-wrap:wrap; border-bottom:1px solid var(--dsw-alias-border-l1); padding-bottom:6px; margin-bottom:8px; }
+.th-panel-stage { position:relative; flex:1 1 auto; min-height:0; overflow:auto; background-color:var(--dsw-alias-bg-base); background-image:linear-gradient(to right, var(--dsw-alias-border-l1) 1px, transparent 1px), linear-gradient(to bottom, var(--dsw-alias-border-l1) 1px, transparent 1px); background-size:20px 20px; border-radius:10px; }
+.th-panel-card { position:absolute; display:flex; flex-direction:column; background:var(--dsw-alias-bg-layer-1); border:1px solid var(--dsw-alias-border-l2); border-radius:10px; box-shadow:0 6px 20px rgba(0,0,0,.18); overflow:hidden; }
+.th-panel-head { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 10px; font-size:12px; font-weight:650; cursor:move; user-select:none; background:var(--dsw-alias-bg-layer-2); border-bottom:1px solid var(--dsw-alias-border-l1); }
+.th-panel-frame { flex:1 1 auto; width:100%; border:0; background:#fff; }
+.th-panel-resize { position:absolute; right:0; bottom:0; width:16px; height:16px; cursor:nwse-resize; background:linear-gradient(135deg, transparent 50%, var(--dsw-alias-border-l2) 50%); }
 .th-task-list { display:flex; flex-direction:column; gap:6px; max-height:220px; overflow:auto; }
 .th-task-item { display:flex; align-items:flex-start; gap:8px; padding:7px 8px; border:1px solid var(--dsw-alias-border-l1); border-radius:8px; background:var(--dsw-alias-bg-layer-1); }
 .th-task-status { flex:0 0 auto; appearance:none; border:0; border-radius:6px; font-size:10px; padding:2px 7px; cursor:pointer; background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-secondary); }
@@ -544,13 +552,14 @@
         )
       }
 
-      function AgentForm({ agent, t, lang, catalog, workspaceTitle, onClose, onSave }) {
+      function AgentForm({ agent, t, lang, catalog, presets, workspaceTitle, onClose, onSave }) {
         const [form, setForm] = useState(agent || { icon: '🤖', name: '', identity: '', duties: '', permissions: { denyTools: '', writeFiles: '', readFiles: '', canCreateAgent: false }, defaultPermission: '', contextLimit: 0 })
         const [tab, setTab] = useState('basic')
         const set = (k, v) => setForm((f) => ({ ...f, [k]: v }))
         const setPerm = (k, v) => setForm((f) => ({ ...f, permissions: { ...f.permissions, [k]: v } }))
         const split = (v) => String(v || '').split(/[,，\n]/).map((s) => s.trim()).filter(Boolean)
         const field = (label, control) => h('div', { className: 'th-field' }, h('label', null, label), control)
+        const pre = (key) => (presets?.[key] || []).map((p) => ({ label: p.label || String(p.value).split('\n')[0], value: p.value ?? p }))
         return h('div', { className: 'th-overlay', onPointerDown: (e) => { if (e.target === e.currentTarget) onClose() } },
           h('div', { className: 'th-modal th-form' },
             h('div', { className: 'th-form-head' },
@@ -564,45 +573,52 @@
             ),
             h('div', { className: 'th-tabs' },
               h('button', { className: `th-tab ${tab === 'basic' ? 'on' : ''}`, onClick: () => setTab('basic') }, t('basicTab')),
-              h('button', { className: `th-tab ${tab === 'adv' ? 'on' : ''}`, onClick: () => setTab('adv') }, t('advTab')),
+              h('button', { className: `th-tab ${tab === 'refresh' ? 'on' : ''}`, onClick: () => setTab('refresh') }, t('refreshTab')),
+              h('button', { className: `th-tab ${tab === 'perm' ? 'on' : ''}`, onClick: () => setTab('perm') }, t('permTab')),
+              h('button', { className: `th-tab ${tab === 'session' ? 'on' : ''}`, onClick: () => setTab('session') }, t('sessionTab')),
             ),
             h('div', { className: 'th-form-body' },
               tab === 'basic'
                 ? h('div', null,
-                    field(t('identity'), h('textarea', { className: 'th-textarea th-sm', value: form.identity, onChange: (e) => set('identity', e.target.value), placeholder: t('identity') })),
-                    field(t('duties'), h('textarea', { className: 'th-textarea th-sm', value: form.duties, onChange: (e) => set('duties', e.target.value), placeholder: t('duties') })),
-                  )
-                : h('div', null,
                     !agent && h('div', { className: 'th-bind' }, '🔗 ', t('newAgentHint'), '：', workspaceTitle || t('noWorkspace')),
-                    field(t('savePrompt'), h('textarea', { className: 'th-textarea th-sm', value: form.savePrompt || '', onChange: (e) => set('savePrompt', e.target.value), placeholder: t('defaultSavePrompt') })),
-                    field(t('restorePrompt'), h('textarea', { className: 'th-textarea th-sm', value: form.restorePrompt || '', onChange: (e) => set('restorePrompt', e.target.value), placeholder: t('defaultRestorePrompt') })),
-                    field(t('defaultPermission'), h('select', {
-                      className: 'th-input',
-                      value: form.defaultPermission || '',
-                      onChange: (e) => set('defaultPermission', e.target.value),
-                    },
-                      h('option', { value: '' }, t('inheritPermission')),
-                      (catalog?.options || []).map((o) => h('option', { key: o.value, value: o.value }, permissionLabel(o, lang))),
-                    )),
-                    h('div', { className: 'th-hint' }, t('defaultPermissionHint')),
-                    field(t('contextLimit'), h('input', {
-                      className: 'th-input', type: 'number', min: 0, max: 100, step: 5,
-                      value: form.contextLimit || 0,
-                      onChange: (e) => set('contextLimit', Math.max(0, Math.min(100, Number(e.target.value) || 0))),
-                      placeholder: '0',
-                    })),
-                    h('div', { className: 'th-hint' }, t('contextLimitHint')),
-                    field(t('denyTools'), h('textarea', { className: 'th-textarea th-xs', value: form.permissions.denyTools || '', onChange: (e) => setPerm('denyTools', e.target.value), placeholder: '每行一个工具名，如 bash / pwsh（硬约束）' })),
-                    h('div', { className: 'th-form-row' },
-                      field(t('writeFiles'), h('textarea', { className: 'th-textarea th-xs', value: form.permissions.writeFiles || '', onChange: (e) => setPerm('writeFiles', e.target.value), placeholder: '每行一个可写路径（提示约束）' })),
-                      field(t('readFiles'), h('textarea', { className: 'th-textarea th-xs', value: form.permissions.readFiles || '', onChange: (e) => setPerm('readFiles', e.target.value), placeholder: '每行一个可读路径（提示约束）' })),
-                    ),
-                    h('label', { className: 'th-check' },
-                      h('input', { type: 'checkbox', checked: !!form.permissions.canCreateAgent, onChange: (e) => setPerm('canCreateAgent', e.target.checked) }),
-                      h('span', null, t('canCreateAgent')),
-                    ),
-                    h('div', { className: 'th-hint' }, t('canCreateAgentHint')),
-                  ),
+                    h(PresetField, { label: t('identity'), value: form.identity, options: pre('identity'), onChange: (v) => set('identity', v), placeholder: t('identity'), rows: 3 }),
+                    h(PresetField, { label: t('duties'), value: form.duties, options: pre('duties'), onChange: (v) => set('duties', v), placeholder: t('duties'), rows: 4 }),
+                  )
+                : tab === 'refresh'
+                  ? h('div', null,
+                      h(PresetField, { label: t('savePrompt'), value: form.savePrompt || '', options: pre('savePrompt'), onChange: (v) => set('savePrompt', v), placeholder: t('defaultSavePrompt'), rows: 4 }),
+                      h(PresetField, { label: t('restorePrompt'), value: form.restorePrompt || '', options: pre('restorePrompt'), onChange: (v) => set('restorePrompt', v), placeholder: t('defaultRestorePrompt'), rows: 3 }),
+                    )
+                  : tab === 'perm'
+                    ? h('div', null,
+                        field(t('denyTools'), h('textarea', { className: 'th-textarea th-xs', value: form.permissions.denyTools || '', onChange: (e) => setPerm('denyTools', e.target.value), placeholder: '每行一个工具名，如 bash / pwsh（硬约束）' })),
+                        h('div', { className: 'th-form-row' },
+                          field(t('writeFiles'), h('textarea', { className: 'th-textarea th-xs', value: form.permissions.writeFiles || '', onChange: (e) => setPerm('writeFiles', e.target.value), placeholder: '每行一个可写路径（提示约束）' })),
+                          field(t('readFiles'), h('textarea', { className: 'th-textarea th-xs', value: form.permissions.readFiles || '', onChange: (e) => setPerm('readFiles', e.target.value), placeholder: '每行一个可读路径（提示约束）' })),
+                        ),
+                        h('label', { className: 'th-check' },
+                          h('input', { type: 'checkbox', checked: !!form.permissions.canCreateAgent, onChange: (e) => setPerm('canCreateAgent', e.target.checked) }),
+                          h('span', null, t('canCreateAgent')),
+                        ),
+                        h('div', { className: 'th-hint' }, t('canCreateAgentHint')),
+                      )
+                    : h('div', null,
+                        field(t('defaultPermission'), h('select', {
+                          className: 'th-input', value: form.defaultPermission || '',
+                          onChange: (e) => set('defaultPermission', e.target.value),
+                        },
+                          h('option', { value: '' }, t('inheritPermission')),
+                          (catalog?.options || []).map((o) => h('option', { key: o.value, value: o.value }, permissionLabel(o, lang))),
+                        )),
+                        h('div', { className: 'th-hint' }, t('defaultPermissionHint')),
+                        field(t('contextLimit'), h('input', {
+                          className: 'th-input', type: 'number', min: 0, max: 100, step: 5,
+                          value: form.contextLimit || 0,
+                          onChange: (e) => set('contextLimit', Math.max(0, Math.min(100, Number(e.target.value) || 0))),
+                          placeholder: '0',
+                        })),
+                        h('div', { className: 'th-hint' }, t('contextLimitHint')),
+                      ),
             ),
             h('div', { className: 'th-modal-foot' },
               h('button', { className: 'th-btn', onClick: onClose }, t('cancel')),
@@ -617,6 +633,93 @@
                     canCreateAgent: !!form.permissions.canCreateAgent,
                   },
                 }),
+              }, t('save')),
+            ),
+          ),
+        )
+      }
+
+      /** 预设下拉：选预设填入输入框，编辑后下拉切到「自定义」。 */
+      function PresetField({ label, value, options, onChange, placeholder, rows = 3 }) {
+        const matched = (options || []).find((o) => o.value === value)
+        // 下拉的 value 必须命中某个 option：预设命中→该预设 label；有内容但不匹配→自定义；空→无。
+        const choice = matched ? matched.label : (value ? '__custom__' : '')
+        return h('div', { className: 'th-field' },
+          h('label', null, label),
+          h('select', {
+            className: 'th-input', value: choice,
+            onChange: (e) => {
+              if (e.target.value === '__custom__') return
+              const o = (options || []).find((x) => x.label === e.target.value)
+              if (o) onChange(o.value)
+              else if (!e.target.value) onChange('')
+            },
+          },
+            h('option', { value: '' }, '— 无 —'),
+            (options || []).map((o, i) => h('option', { key: i, value: o.label }, o.label)),
+            h('option', { value: '__custom__' }, '自定义'),
+          ),
+          h('textarea', {
+            className: 'th-textarea th-sm', value: value || '',
+            onChange: (e) => onChange(e.target.value), placeholder,
+            style: { minHeight: rows * 22 + 16 },
+          }),
+        )
+      }
+
+      /** 全局设置弹窗：配置预设的 Agent 设定、职责边界、保存/恢复进度提示词与其它设置。 */
+      function SettingsModal({ t, lang, onClose, onSave }) {
+        const [data, setData] = useState({ presets: { identity: [], duties: [], savePrompt: [], restorePrompt: [] }, settings: {} })
+        const [tab, setTab] = useState('presets')
+        useEffect(() => { api('/settings').then(setData).catch(() => {}) }, [])
+        const setPreset = (key, value) => {
+          const lines = String(value || '').split(/\n---\n/u).map((s) => s.trim()).filter(Boolean)
+          setData((d) => ({ ...d, presets: { ...d.presets, [key]: lines } }))
+        }
+        const presetText = (key) => (data.presets?.[key] || []).map((p) => p.value ?? p).join('\n---\n')
+        const field = (label, control) => h('div', { className: 'th-field' }, h('label', null, label), control)
+        return h('div', { className: 'th-overlay', onPointerDown: (e) => { if (e.target === e.currentTarget) onClose() } },
+          h('div', { className: 'th-modal th-form' },
+            h('div', { className: 'th-form-head' },
+              h('h3', null, t('settings')),
+              h('button', { className: 'th-x', onClick: onClose }, '×'),
+            ),
+            h('div', { className: 'th-tabs' },
+              h('button', { className: `th-tab ${tab === 'presets' ? 'on' : ''}`, onClick: () => setTab('presets') }, t('presetTab')),
+              h('button', { className: `th-tab ${tab === 'other' ? 'on' : ''}`, onClick: () => setTab('other') }, t('otherTab')),
+            ),
+            h('div', { className: 'th-form-body' },
+              tab === 'presets'
+                ? h('div', null,
+                    h('div', { className: 'th-hint' }, t('presetHint')),
+                    field(t('presetIdentity'), h('textarea', {
+                      className: 'th-textarea', value: presetText('identity'),
+                      onChange: (e) => setPreset('identity', e.target.value), placeholder: '多条预设用 --- 单独一行分隔',
+                    })),
+                    field(t('presetDuties'), h('textarea', {
+                      className: 'th-textarea', value: presetText('duties'),
+                      onChange: (e) => setPreset('duties', e.target.value),
+                    })),
+                    field(t('presetSave'), h('textarea', {
+                      className: 'th-textarea th-sm', value: presetText('savePrompt'),
+                      onChange: (e) => setPreset('savePrompt', e.target.value),
+                    })),
+                    field(t('presetRestore'), h('textarea', {
+                      className: 'th-textarea th-sm', value: presetText('restorePrompt'),
+                      onChange: (e) => setPreset('restorePrompt', e.target.value),
+                    })),
+                  )
+                : h('div', null,
+                    field(t('settingsOtherHint'), h('div', { className: 'th-hint' }, t('settingsOtherHint'))),
+                  ),
+            ),
+            h('div', { className: 'th-modal-foot' },
+              h('button', { className: 'th-btn', onClick: onClose }, t('cancel')),
+              h('button', {
+                className: 'th-btn primary', onClick: async () => {
+                  await api('/settings', { method: 'POST', body: data })
+                  onSave?.(data); onClose()
+                },
               }, t('save')),
             ),
           ),
@@ -724,59 +827,116 @@
         )
       }
 
-      /** 团队看板浮窗：公开团队任务 + 全部工具日志入口。 */
-      function TeamBoardPanel({ t, agents, onClose, onLogs, refreshKey }) {
-        const [tasks, setTasks] = useState([])
-        const [title, setTitle] = useState('')
-        const [detail, setDetail] = useState('')
+      /* ------- 团队看板：Agent 提交的内容，按 Agent 标签页隔离，可拖动/缩放 ------- */
+      const PANEL_TEMPLATES = {
+        status: (p) => `<div style="font-family:inherit;padding:10px 14px"><h3 style="margin:0 0 8px">${escapeHtml(p.title || '状态')}</h3><pre style="white-space:pre-wrap;margin:0">${escapeHtml(p.content || '')}</pre></div>`,
+        metrics: (p) => {
+          let rows = ''
+          try {
+            const data = JSON.parse(p.content || '{}')
+            rows = Object.entries(data).map(([k, v]) => `<div style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid #ddd"><span>${escapeHtml(k)}</span><b>${escapeHtml(String(v))}</b></div>`).join('')
+          } catch { rows = `<pre>${escapeHtml(p.content || '')}</pre>` }
+          return `<div style="font-family:inherit;padding:10px 14px"><h3 style="margin:0 0 8px">${escapeHtml(p.title || '指标')}</h3>${rows}</div>`
+        },
+        progress: (p) => {
+          const m = /^(\d{1,3})%/u.exec(String(p.content || '').trim())
+          const pct = m ? Math.min(100, Number(m[1])) : 0
+          return `<div style="font-family:inherit;padding:10px 14px"><h3 style="margin:0 0 8px">${escapeHtml(p.title || '进度')}</h3><div style="background:#eee;border-radius:8px;height:16px;overflow:hidden"><div style="background:#4f8cff;height:100%;width:${pct}%"></div></div><div style="margin-top:6px">${pct}%</div></div>`
+        },
+      }
+      // 自定义渲染代码原样注入 sandbox iframe：只给 allow-scripts，不给 allow-same-origin，
+      // 因而是不透明源，跑不了父页面 DOM / cookie，既自由又隔离。
+      const WRAP_HTML = (body) => `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;padding:0;height:100%;font-size:13px;color:#222;font-family:inherit}body{overflow:auto}</style></head><body>${body}</body></html>`
+
+      function PanelCard({ panel, onRemove, onLayout }) {
+        const [pos, setPos] = useState(() => panel.layout || { x: 0, y: 0, width: 460, height: 260 })
+        const dragRef = useRef(null)
+        const [size, setSize] = useState({ w: pos.width || 460, h: pos.height || 260 })
+        const onPointerDown = (ev) => {
+          if (ev.target.closest('.th-panel-resize') || ev.target.closest('button')) return
+          dragRef.current = { sx: ev.clientX, sy: ev.clientY, ox: pos.x || 0, oy: pos.y || 0 }
+          ev.currentTarget.setPointerCapture?.(ev.pointerId)
+        }
+        const onPointerMove = (ev) => {
+          if (!dragRef.current) return
+          const d = dragRef.current
+          setPos((p) => ({ ...p, x: d.ox + ev.clientX - d.sx, y: d.oy + ev.clientY - d.sy }))
+        }
+        const onPointerUp = () => {
+          if (!dragRef.current) return
+          dragRef.current = null
+          onLayout?.(panel.id, { ...pos, width: size.w, height: size.h })
+        }
+        const onResizeDown = (ev) => {
+          ev.stopPropagation()
+          const start = { x: ev.clientX, y: ev.clientY, w: size.w, h: size.h }
+          ev.currentTarget.setPointerCapture?.(ev.pointerId)
+          const move = (e) => setSize({ w: Math.max(220, start.w + e.clientX - start.x), h: Math.max(120, start.h + e.clientY - start.y) })
+          const up = () => {
+            window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up)
+            onLayout?.(panel.id, { ...pos, width: size.w, height: size.h })
+          }
+          window.addEventListener('pointermove', move); window.addEventListener('pointerup', up)
+        }
+        const body = panel.template === 'custom'
+          ? (panel.renderCode || `<pre>${escapeHtml(panel.content || '')}</pre>`)
+          : (PANEL_TEMPLATES[panel.template] || PANEL_TEMPLATES.status)(panel)
+        return h('div', {
+          className: 'th-panel-card',
+          style: { left: pos.x || 0, top: pos.y || 0, width: size.w, height: size.h },
+        },
+          h('div', { className: 'th-panel-head', onPointerDown, onPointerMove, onPointerUp },
+            h('span', null, `${panel.agentName || 'Agent'} · ${panel.title || '看板'}`),
+            h('button', { className: 'th-x', title: '删除', onClick: () => onRemove(panel.id) }, '×'),
+          ),
+          h('iframe', {
+            className: 'th-panel-frame', sandbox: 'allow-scripts', title: panel.title || 'panel',
+            srcDoc: WRAP_HTML(body),
+          }),
+          h('div', { className: 'th-panel-resize', onPointerDown: onResizeDown, title: '拖动调整尺寸' }),
+        )
+      }
+
+      /** 团队看板浮窗：Agent 提交的内容，按 Agent 标签页隔离。 */
+      function TeamBoardPanel({ t, agents, onClose, refreshKey }) {
+        const [panels, setPanels] = useState([])
+        const [tab, setTab] = useState('__all__')
         const load = useCallback(async () => {
-          try { setTasks((await api('/public-tasks')) || []) } catch {}
+          try { setPanels((await api('/panels')) || []) } catch {}
         }, [])
         useEffect(() => { load(); const id = setInterval(load, 5000); return () => clearInterval(id) }, [load])
         useEffect(() => { load() }, [refreshKey, load])
-        const add = async () => {
-          if (!title.trim()) return
-          try { await api('/public-task', { method: 'POST', body: { title: title.trim(), detail: detail.trim() } }); setTitle(''); setDetail(''); load() } catch {}
+        const byAgent = useMemo(() => {
+          const m = new Map()
+          for (const p of panels) {
+            const k = p.agentId || 'unknown'
+            if (!m.has(k)) m.set(k, { name: p.agentName || '未知 Agent', items: [] })
+            m.get(k).items.push(p)
+          }
+          return m
+        }, [panels])
+        const tabs = [...byAgent.entries()]
+        const visible = tab === '__all__' ? panels : (byAgent.get(tab)?.items || [])
+        const setLayout = async (id, layout) => {
+          try { await api('/panel', { method: 'POST', body: { id, layout } }); load() } catch {}
         }
-        const cycle = async (task) => {
-          const next = task.status === 'open' ? 'doing' : task.status === 'doing' ? 'done' : 'open'
-          try { await api('/public-task', { method: 'POST', body: { ...task, status: next } }); load() } catch {}
+        const remove = async (id) => {
+          try { await api('/panel?id=' + encodeURIComponent(id), { method: 'DELETE' }); load() } catch {}
         }
-        const del = async (task) => {
-          try { await api('/public-task?id=' + encodeURIComponent(task.id), { method: 'DELETE' }); load() } catch {}
-        }
-        return h('div', { className: 'th-board-panel' },
+        return h('div', { className: 'th-board-panel th-board-wide' },
           h('div', { className: 'th-board-head' },
             h('h3', null, t('teamBoard')),
             h('button', { className: 'th-x', onClick: onClose }, '×'),
           ),
-          h('div', { className: 'th-board-section' },
-            h('div', { className: 'th-board-sub' }, t('publicTasks')),
-            h('div', { className: 'th-task-add' },
-              h('input', { className: 'th-input', value: title, onChange: (e) => setTitle(e.target.value), placeholder: t('taskTitle') }),
-              h('input', { className: 'th-input', value: detail, onChange: (e) => setDetail(e.target.value), placeholder: t('taskDetail') }),
-              h('button', { className: 'th-btn primary', onClick: add, disabled: !title.trim() }, '+'),
-            ),
-            h('div', { className: 'th-task-list' },
-              tasks.length === 0
-                ? h('div', { className: 'th-muted' }, t('noTasks'))
-                : tasks.map((task) => h('div', { className: 'th-task-item', key: task.id },
-                    h('button', { className: `th-task-status ${task.status}`, onClick: () => cycle(task), title: t('cycleStatus') }, task.status),
-                    h('div', { className: 'th-task-body' },
-                      h('div', { className: 'th-task-title' }, task.title),
-                      task.detail ? h('div', { className: 'th-task-detail' }, task.detail) : null,
-                    ),
-                    h('button', { className: 'th-x', onClick: () => del(task) }, '×'),
-                  )),
-            ),
+          h('div', { className: 'th-board-tabs' },
+            h('button', { className: `th-tab ${tab === '__all__' ? 'on' : ''}`, onClick: () => setTab('__all__') }, t('allAgents')),
+            tabs.map(([id, g]) => h('button', { key: id, className: `th-tab ${tab === id ? 'on' : ''}`, onClick: () => setTab(id) }, `${g.name} (${g.items.length})`)),
           ),
-          h('div', { className: 'th-board-section' },
-            h('div', { className: 'th-board-sub' }, t('toolLogs')),
-            h('button', { className: 'th-btn', style: { width: '100%' }, onClick: () => onLogs(null) }, `${t('allAgents')} →`),
-            h('div', { className: 'th-log-agents' },
-              agents.map((a) => h('button', { className: 'th-btn', key: a.id, onClick: () => onLogs(a) }, `${a.icon || '🤖'} ${a.name}`)),
-            ),
-          ),
+          visible.length === 0
+            ? h('div', { className: 'th-muted' }, t('noPanels'))
+            : h('div', { className: 'th-panel-stage' },
+                visible.map((p) => h(PanelCard, { key: p.id, panel: p, onRemove: remove, onLayout: setLayout })),
+              ),
         )
       }
 
@@ -786,31 +946,33 @@
         return h(TeamHubPage, { ...props, compact: true })
       }
 
-      /** 工作区画布缩略图：只列出实际有卡片的工作区；缩略图 = 实际画布的等比例卡片微缩图（只有卡片，不画连线）。 */
+      /** 工作区画布缩略图：列出有卡片的工作区 + 当前工作区（即使还没有卡片）；缩略图 = 画布等比例卡片微缩图。 */
       function ThumbnailGrid({ workspaces, allBoards, currentId, onPick }) {
         const agentsAll = allBoards?.agents || []
-        // 只保留确实放了卡片的工作区；空工作区不出现在概览里。
-        const withCards = (workspaces || []).filter((ws) => agentsAll.some((a) => a.workspaceId === ws.workspaceId))
+        // 有卡片的工作区 + 当前工作区（保证自己所在画布一定在列表里，哪怕是空的）。
+        const withCards = (workspaces || []).filter((ws) =>
+          agentsAll.some((a) => a.workspaceId === ws.workspaceId) || ws.workspaceId === currentId)
         if (withCards.length === 0) {
-          return h('div', { className: 'th-thumbs' }, h('div', { className: 'th-muted' }, '暂无含 Agent 卡片的画布'))
+          return h('div', { className: 'th-thumbs' }, h('div', { className: 'th-muted' }, '暂无画布'))
         }
-        // SVG viewBox = 全部卡片的包围盒，等比缩放自适应容器，忠实反映真实布局（只有卡片，无连线）。
-        const BW = 236, BH = 168, PAD = 12
+        // 缩略图里每个 Agent 画成一张小卡片：图标在上、名称在下，均水平居中。
+        const CW = 84, CH = 84, GAP = 10, COLS = 3
         const thumbSvg = (agents) => {
-          const xs = agents.map((a) => a.x || 0), ys = agents.map((a) => a.y || 0)
-          const minX = Math.min(...xs) - PAD, minY = Math.min(...ys) - PAD
-          const maxX = Math.max(...xs) + BW + PAD, maxY = Math.max(...ys) + BH + PAD
+          const rows = Math.ceil(agents.length / COLS)
+          const w = Math.min(agents.length, COLS) * (CW + GAP) - GAP
+          const ht = rows * (CH + GAP) - GAP
           return h('svg', {
             className: 'th-thumb-svg',
-            viewBox: `${minX} ${minY} ${Math.max(maxX - minX, 1)} ${Math.max(maxY - minY, 1)}`,
+            viewBox: `0 0 ${Math.max(w, 1)} ${Math.max(ht, 1)}`,
             preserveAspectRatio: 'xMidYMid meet',
-          }, agents.map((a) => h('g', { key: a.id },
-            h('rect', {
-              className: 'th-thumb-rect', x: a.x || 0, y: a.y || 0, width: BW, height: BH, rx: 12,
-            }),
-            h('circle', { className: 'th-thumb-avatar', cx: (a.x || 0) + 26, cy: (a.y || 0) + 28, r: 16 }),
-            h('text', { className: 'th-thumb-label', x: (a.x || 0) + 50, y: (a.y || 0) + 33 }, (a.name || 'Agent').slice(0, 12)),
-          )))
+          }, agents.map((a, i) => {
+            const cx = (i % COLS) * (CW + GAP), cy = Math.floor(i / COLS) * (CH + GAP)
+            return h('g', { key: a.id },
+              h('rect', { className: 'th-thumb-rect', x: cx, y: cy, width: CW, height: CH, rx: 12 }),
+              h('text', { className: 'th-thumb-emoji', x: cx + CW / 2, y: cy + 34, 'text-anchor': 'middle' }, (a.icon || '🤖').slice(0, 4)),
+              h('text', { className: 'th-thumb-label', x: cx + CW / 2, y: cy + 62, 'text-anchor': 'middle' }, (a.name || 'Agent').slice(0, 8)),
+            )
+          }))
         }
         return h('div', { className: 'th-thumbs' },
           withCards.map((ws) => {
@@ -914,7 +1076,11 @@
         const [refreshBusy, setRefreshBusy] = useState(false)
         const [boardOpen, setBoardOpen] = useState(false)
         const [logAgent, setLogAgent] = useState(undefined) // undefined=不显示, null=全部, 对象=某 Agent
+        const [settingsOpen, setSettingsOpen] = useState(false)
+        const [presets, setPresets] = useState(null)
         const [boardKey, setBoardKey] = useState(0)
+        const loadSettings = useCallback(async () => { try { setPresets((await api('/settings'))?.presets) } catch {} }, [])
+        useEffect(() => { loadSettings() }, [loadSettings])
         const [activity, setActivity] = useState([])
         const [pulses, setPulses] = useState([])
         // 侧栏概览：无绑定工作区时展示缩略图，有绑定则直接进入该工作区画布。
@@ -965,7 +1131,7 @@
         useEffect(() => { seenCollabRef.current = null }, [workspaceId])
         useEffect(() => {
           if (!board) return
-          const msgs = [...(board.messages || []), ...(board.tasks || [])]
+          const msgs = [...(board.messages || [])]
             .filter((m) => m && m.id)
             .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))
           const ids = new Set(msgs.map((m) => m.id))
@@ -983,7 +1149,7 @@
           }
           for (const m of fresh) {
             const fromName = nameOf(m.from), toName = nameOf(m.to)
-            const kind = m.kind === 'task' || (m.text || '').startsWith('【团队任务') ? '派任务' : '消息'
+            const kind = (m.text || '').startsWith('【团队任务') ? '派任务' : '消息'
             setActivity((a) => [{
               id: 'collab-' + m.id,
               text: `${escapeHtml(fromName)} → ${escapeHtml(toName)} <b>${kind}</b>：${escapeHtml(String(m.text || '').slice(0, 160))}`,
@@ -1367,9 +1533,9 @@
               overviewMode ? t('allWorkspaces') || '全部工作区'
                 : (workspaceId ? (workspaceTitle || t('boundWorkspace')) : t('globalWorkspace')),
             ),
-            h('span', { className: 'th-sub' }, props.compact ? '' : `${agents.length} 个 Agent · Ctrl+滚轮缩放`),
+            h('span', { className: 'th-sub' }, props.compact ? '' : `${agents.length} 个 Agent`),
             h('span', { className: 'th-spacer' }),
-            // 画布模式下才显示「返回画布列表」；全画布与侧栏都需要，概览模式下本来就在列表里。
+            // 首页（画布列表）只保留首页按钮；画布专属按钮见下方 showCanvas 分支。
             !overviewMode
               ? h('button', {
                   className: 'th-btn',
@@ -1381,7 +1547,6 @@
               className: 'th-btn primary',
               title: t('expandCanvas') || '切回整个画布',
               onClick: () => {
-                // 当前选中的工作区设为绑定视图，主面板打开后自动选中它。
                 const ws = wsItems.find((w) => w.workspaceId === (selectedWsId || workspaceId))
                   || (boundWorkspace ? wsItems.find((w) => w.workspaceId === boundWorkspace) : null)
                 if (ws) { boundWorkspace = ws.workspaceId; boundWorkspaceTitle = ws.displayTitle || ws.title || '' }
@@ -1389,24 +1554,27 @@
                 ctx.layout?.selectPanel?.(PANEL_ID)
               },
             }, `⤢ ${props.compact ? (t('expandCanvasShort') || '全画布') : (t('expandCanvas') || '切回整个画布')}`) : null,
-            !props.compact ? h('div', { className: 'th-zoom' },
+            // 画布专属按钮：缩放 / 隐藏动态 / 团队看板 / 新建 Agent。
+            !overviewMode ? h('div', { className: 'th-zoom' },
               h('button', { title: '缩小', onClick: () => setZoomClamped(zoom - 0.1) }, '−'),
               h('span', { title: 'Ctrl+滚轮缩放' }, `${Math.round(zoom * 100)}%`),
               h('button', { title: '放大', onClick: () => setZoomClamped(zoom + 0.1) }, '+'),
               h('button', { title: '重置', onClick: () => setZoomClamped(1) }, '⟳'),
             ) : null,
-            h('button', {
+            !overviewMode ? h('button', {
               className: `th-btn ${showMessages ? 'primary' : ''}`,
               title: t('toggleMessages') || '显示/隐藏协作动态',
               onClick: () => setShowMessages((v) => !v),
-            }, showMessages ? (t('hideMessages') || '隐藏动态') : (t('showMessages') || '显示动态')),
-            !props.compact ? h('button', { className: `th-btn ${boardOpen ? 'primary' : ''}`, onClick: () => setBoardOpen((v) => !v) }, t('teamBoard')) : null,
-            !props.compact ? h('button', { className: 'th-btn', onClick: () => { refresh(); refreshRemoved() } }, t('refresh')) : null,
-            !props.compact ? h('button', { className: 'th-btn primary', onClick: () => setForm({}) }, t('newAgent')) : null,
+            }, showMessages ? (t('hideMessages') || '隐藏动态') : (t('showMessages') || '显示动态')) : null,
+            !overviewMode && !props.compact ? h('button', { className: `th-btn ${boardOpen ? 'primary' : ''}`, onClick: () => setBoardOpen((v) => !v) }, t('teamBoard')) : null,
+            !overviewMode && !props.compact ? h('button', { className: 'th-btn', onClick: () => { refresh(); refreshRemoved() } }, t('refresh')) : null,
+            !overviewMode && !props.compact ? h('button', { className: 'th-btn primary', onClick: () => setForm({}) }, t('newAgent')) : null,
+            // 设置按钮在首页与画布都显示。
+            h('button', { className: 'th-btn', title: t('settings'), onClick: () => setSettingsOpen(true) }, `⚙ ${t('settings')}`),
           ),
           overviewMode
             ? h(ThumbnailGrid, {
-                workspaces: wsItems, allBoards, currentId: workspaceId,
+                workspaces: wsItems, allBoards, currentId: workspaceId || sidebarWs?.workspaceId || boundWorkspace,
                 onPick: (id) => { userNavigatedRef.current = true; boundWorkspace = id; setSelectedWsId(id); setOverviewMode(false) },
               })
             : h('div', { className: 'th-canvas', ref: canvasRef },
@@ -1458,10 +1626,11 @@
           ),
           h('div', { className: `th-toast ${toast ? 'show' : ''}` }, toast),
           error ? h('div', { className: 'th-toast show', style: { color: 'var(--dsw-alias-state-error-primary)' } }, error) : null,
-          form !== null ? h(AgentForm, { agent: form.id ? form : null, t, lang, catalog: permissionCatalog, workspaceTitle, onClose: () => setForm(null), onSave: saveAgent }) : null,
+          form !== null ? h(AgentForm, { agent: form.id ? form : null, t, lang, catalog: permissionCatalog, presets, workspaceTitle, onClose: () => setForm(null), onSave: saveAgent }) : null,
           composer ? h(Composer, { agent: composer.agent, t, onClose: () => setComposer(null), onSend: (text, mode) => sendMessage(composer.agent, text, mode) }) : null,
           refreshing ? h(RefreshModal, { agent: refreshing, t, busy: refreshBusy, onClose: () => setRefreshing(null), onRun: (p) => runRefresh(refreshing, p) }) : null,
-          boardOpen ? h(TeamBoardPanel, { t, agents, refreshKey: boardKey, onClose: () => setBoardOpen(false), onLogs: (ag) => { setBoardOpen(false); setLogAgent(ag) } }) : null,
+          boardOpen ? h(TeamBoardPanel, { t, agents, refreshKey: boardKey, onClose: () => setBoardOpen(false) }) : null,
+          settingsOpen ? h(SettingsModal, { t, lang, onClose: () => setSettingsOpen(false), onSave: () => loadSettings() }) : null,
           logAgent !== undefined ? h(ToolLogPanel, { t, agent: logAgent, onClose: () => setLogAgent(undefined) }) : null,
         )
       }
@@ -1471,15 +1640,17 @@
         zh: {
           title: '团队中枢', panel: '团队画布', workspaceAction: '在团队中枢打开', refresh: '刷新', newAgent: '新建 Agent',
           boundWorkspace: '已绑定工作区', globalWorkspace: '全局视图（未绑定工作区）',
-          basicTab: '基本设定', advTab: '高级设定',
+          basicTab: '基本设定', refreshTab: '进度提示词', permTab: '权限边界', sessionTab: '会话设置',
+          settings: '设置', presetTab: '预设管理', otherTab: '其它', presetHint: '在这里集中管理预设，多个预设用单独一行 --- 分隔。新建/编辑 Agent 时可在下拉框选择并二次编辑。',
+          presetIdentity: '身份设定预设', presetDuties: '职责边界预设', presetSave: '保存进度提示词预设', presetRestore: '恢复进度提示词预设', settingsOtherHint: '其它设置（预留）',
+          noPanels: '暂无看板内容。Agent 可通过 team_hub_submit_panel 工具提交。',
           editAgent: '编辑 Agent', icon: '图标', name: '名称', identity: '身份设定',
           duties: '职责边界', newAgentHint: '将在此工作区创建卡片，再点「实例化」建会话', noWorkspace: '未检测到工作区',
           denyTools: '禁用工具（硬约束）', writeFiles: '可写文件（提示约束）', readFiles: '可读文件（提示约束）',
           cancel: '取消', save: '保存', sendMessage: '发消息 / 派任务',
           sendModeHint: '选择投递方式：「排队」等对方当前这轮跑完再处理；「插话」立即打断并插入当前轮下一步。',
           sendQueue: '排队发送', sendSteer: '插话发送',
-          teamBoard: '团队看板', publicTasks: '公开团队任务', taskTitle: '任务标题', taskDetail: '任务详情',
-          noTasks: '暂无公开任务', cycleStatus: '点击切换状态', toolLogs: '工具调用日志', allAgents: '全部 Agent', noLogs: '暂无工具调用日志',
+          teamBoard: '团队看板', toolLogs: '工具调用日志', allAgents: '全部 Agent', noLogs: '暂无工具调用日志',
           refreshInstance: '刷新实例', refreshHint: '旧会话先按「保存进度提示词」收尾，等运行结束后自动归档；旧会话里还没处理的排队消息会自动转移到新会话；新会话会重新发送 Agent 的设定与职责边界，再发送「恢复进度提示词」。',
           savePrompt: '保存进度提示词', restorePrompt: '恢复进度提示词',
           defaultSavePrompt: '请总结当前进度与待办，写入你的记忆，方便在新会话中恢复。完成后回复“已保存”。',
@@ -1494,15 +1665,17 @@
         en: {
           title: 'Team Hub', panel: 'Team canvas', workspaceAction: 'Open in Team Hub', refresh: 'Refresh', newAgent: 'New agent',
           boundWorkspace: 'Bound workspace', globalWorkspace: 'Global view (no workspace)',
-          basicTab: 'Basic', advTab: 'Advanced',
+          basicTab: 'Basic', refreshTab: 'Progress prompts', permTab: 'Permissions', sessionTab: 'Session',
+          settings: 'Settings', presetTab: 'Presets', otherTab: 'Other', presetHint: 'Manage presets here; separate multiple entries with a line containing only ---. Pick one in the agent form dropdown and edit it further.',
+          presetIdentity: 'Identity presets', presetDuties: 'Responsibility presets', presetSave: 'Save-progress presets', presetRestore: 'Restore-progress presets', settingsOtherHint: 'Other settings (reserved)',
+          noPanels: 'No panel content yet. Agents can submit via team_hub_submit_panel.',
           editAgent: 'Edit agent', icon: 'Icon', name: 'Name', identity: 'Identity',
           duties: 'Responsibilities', newAgentHint: 'Card will be created here; click Instantiate to bind a session',
           noWorkspace: 'No workspace detected', denyTools: 'Denied tools (hard)', writeFiles: 'Writable files (prompt)', readFiles: 'Readable files (prompt)',
           cancel: 'Cancel', save: 'Save', sendMessage: 'Send message / task',
           sendModeHint: 'Choose delivery: "Queue" waits until the current turn finishes; "Interject" cuts in at the next step of the current turn.',
           sendQueue: 'Queue', sendSteer: 'Interject',
-          teamBoard: 'Team board', publicTasks: 'Public team tasks', taskTitle: 'Task title', taskDetail: 'Task detail',
-          noTasks: 'No public tasks', cycleStatus: 'Click to cycle status', toolLogs: 'Tool call logs', allAgents: 'All agents', noLogs: 'No tool call logs',
+          teamBoard: 'Team board', toolLogs: 'Tool call logs', allAgents: 'All agents', noLogs: 'No tool call logs',
           refreshInstance: 'Refresh instance', refreshHint: 'The old session wraps up with the save-progress prompt, then is archived; any unprocessed queued messages are transferred to the new session, which re-sends the agent identity and responsibilities, then receives the restore-progress prompt.',
           savePrompt: 'Save-progress prompt', restorePrompt: 'Restore-progress prompt',
           defaultSavePrompt: 'Summarize your current progress and TODOs into memory so a new session can resume. Reply "saved" when done.',
