@@ -48,6 +48,15 @@
         try { localStorage.setItem(SEEN_KEY, JSON.stringify([...set])) } catch {}
       }
       const seenPanels = loadSeen()
+      // 实例化/刷新时发送的初始化提示词模板（可在设置页修改，存 board.settings.initPromptTemplate）。
+      const DEFAULT_INIT_TEMPLATE = [
+        '你现在是团队中的「{name}」。',
+        '{identity}',
+        '{duties}',
+        '{permissions}',
+        '请确认已了解上述设定，等待团队协作消息。',
+      ].join('\n')
+      let initTemplate = DEFAULT_INIT_TEMPLATE
 
       const STATUS_LABEL = {
         uninstantiated: '还未实例化', idle: '空闲', working: '工作中',
@@ -65,18 +74,23 @@
         return base
       }
       function initText(agent) {
-        const p = [`你现在是团队中的「${agent.name}」。`]
-        if (agent.identity) p.push(`身份：${agent.identity}`)
-        if (agent.duties) p.push(`职责边界：${agent.duties}`)
+        const parts = []
+        if (agent.identity) parts.push(`身份：${agent.identity}`)
+        if (agent.duties) parts.push(`职责边界：${agent.duties}`)
         const perm = agent.permissions || {}
-        if (perm.denyTools?.length) p.push(`禁止使用的工具：${perm.denyTools.join('、')}（硬约束，由系统强制执行）。`)
-        if (perm.writeFiles?.length) p.push(`允许写入的文件范围：${perm.writeFiles.join('、')}。`)
-        if (perm.readFiles?.length) p.push(`可读文件范围：${perm.readFiles.join('、')}。`)
-        p.push(perm.canCreateAgent
+        if (perm.denyTools?.length) parts.push(`禁止使用的工具：${perm.denyTools.join('、')}（硬约束，由系统强制执行）。`)
+        if (perm.writeFiles?.length) parts.push(`允许写入的文件范围：${perm.writeFiles.join('、')}。`)
+        if (perm.readFiles?.length) parts.push(`可读文件范围：${perm.readFiles.join('、')}。`)
+        parts.push(perm.canCreateAgent
           ? '你已获授权，可使用 team_hub_create_agent 在团队画布上创建新的 Agent 卡片。'
           : '你未被授权创建 Agent，请不要调用 team_hub_create_agent（硬约束，由系统强制执行）。')
-        p.push('请确认已了解上述设定，等待团队协作消息。')
-        return p.join('\n')
+        const tpl = initTemplate || DEFAULT_INIT_TEMPLATE
+        return tpl
+          .replace(/\{name\}/g, agent.name || 'Agent')
+          .replace(/\{identity\}/g, agent.identity || '')
+          .replace(/\{duties\}/g, agent.duties || '')
+          .replace(/\{permissions\}/g, parts.filter(Boolean).join('\n'))
+          .split(/\r?\n/).filter((line) => line.trim() !== '').join('\n')
       }
 
       /** 把 TeamHub 会话重命名为【TeamHub】${Agent名称}，便于在会话列表里识别归属。 */
@@ -798,12 +812,18 @@
       function SettingsView({ t, onBack, notify }) {
         const [data, setData] = useState(null)
         const [tab, setTab] = useState('presets')
+        const [initDraft, setInitDraft] = useState(null)
         const [saving, setSaving] = useState(false)
         const dataRef = useRef(null)
         const timerRef = useRef(null)
         useEffect(() => {
-          api('/settings').then((d) => { setData(d); dataRef.current = d })
-            .catch(() => { const empty = { presets: {}, settings: {} }; setData(empty); dataRef.current = empty })
+          api('/settings').then((d) => {
+            setData(d); dataRef.current = d
+            setInitDraft(d?.settings?.initPromptTemplate || DEFAULT_INIT_TEMPLATE)
+          }).catch(() => {
+            const empty = { presets: {}, settings: { initPromptTemplate: DEFAULT_INIT_TEMPLATE } }
+            setData(empty); dataRef.current = empty; setInitDraft(DEFAULT_INIT_TEMPLATE)
+          })
           return () => { if (timerRef.current) clearTimeout(timerRef.current) }
         }, [])
         // 预设变动即自动写盘（防抖 300ms，避免逐字符请求与乱序响应覆盖新编辑）：
@@ -830,6 +850,16 @@
           setData(next)   // 立即更新 UI
           persist()       // 防抖写盘
         }
+        // 通用设置里的实例化首句模板：编辑即写盘并刷新 initText 使用的缓存。
+        const setInitTemplate = (value) => {
+          setInitDraft(value)
+          initTemplate = value
+          const next = { ...(dataRef.current || { presets: {}, settings: {} }),
+            settings: { ...(dataRef.current?.settings || {}), initPromptTemplate: value } }
+          dataRef.current = next
+          setData(next)
+          persist()
+        }
         return h('div', { className: 'th-settings' },
           h('div', { className: 'th-settings-head' },
             h('button', { className: 'th-btn', onClick: onBack }, `◀ ${t('backToHome')}`),
@@ -839,20 +869,43 @@
           ),
           h('div', { className: 'th-settings-body' },
             h('div', { className: 'th-settings-rail' },
-              h('button', { className: 'th-settings-tab on' }, t('presetTab')),
+              h('button', { className: `th-settings-tab ${tab === 'presets' ? 'on' : ''}`, onClick: () => setTab('presets') }, t('presetTab')),
+              h('button', { className: `th-settings-tab ${tab === 'general' ? 'on' : ''}`, onClick: () => setTab('general') }, t('generalTab')),
             ),
             h('div', { className: 'th-settings-content' },
-              h('h3', { className: 'th-settings-title' }, t('presetTab')),
-              h('div', { className: 'th-hint' }, t('presetHint')),
-              !data
-                ? h('div', { className: 'th-muted' }, t('loading'))
-                : h('div', { className: 'th-settings-groups' },
-                    cats.map((c) => h('div', { key: c.key, className: 'th-settings-group' },
-                      h(PresetManager, {
-                        items: data.presets?.[c.key], t, hint: c.hint,
-                        onChange: (list) => setList(c.key, list),
-                      }),
-                    )),
+              tab === 'presets'
+                ? h('div', null,
+                    h('h3', { className: 'th-settings-title' }, t('presetTab')),
+                    h('div', { className: 'th-hint' }, t('presetHint')),
+                    !data
+                      ? h('div', { className: 'th-muted' }, t('loading'))
+                      : h('div', { className: 'th-settings-groups' },
+                          cats.map((c) => h('div', { key: c.key, className: 'th-settings-group' },
+                            h(PresetManager, {
+                              items: data.presets?.[c.key], t, hint: c.hint,
+                              onChange: (list) => setList(c.key, list),
+                            }),
+                          )),
+                        ),
+                  )
+                : h('div', null,
+                    h('h3', { className: 'th-settings-title' }, t('generalTab')),
+                    h('div', { className: 'th-hint' }, t('initTemplateHint')),
+                    initDraft === null
+                      ? h('div', { className: 'th-muted' }, t('loading'))
+                      : h('div', { className: 'th-settings-group' },
+                          h('label', { className: 'th-field' },
+                            h('label', null, t('initTemplateLabel')),
+                            h('textarea', {
+                              className: 'th-textarea', value: initDraft,
+                              onChange: (e) => setInitTemplate(e.target.value),
+                              style: { minHeight: 180 },
+                            }),
+                          ),
+                          h('button', {
+                            className: 'th-btn', onClick: () => setInitTemplate(DEFAULT_INIT_TEMPLATE),
+                          }, t('resetDefault')),
+                        ),
                   ),
             ),
           ),
@@ -2176,7 +2229,9 @@
           title: '团队中枢', panel: '团队画布', workspaceAction: '在团队中枢打开', refresh: '刷新', newAgent: '新建 Agent',
           boundWorkspace: '已绑定工作区', globalWorkspace: '全局视图（未绑定工作区）',
           basicTab: '基本设定', refreshTab: '进度提示词', permTab: '权限边界', sessionTab: '会话设置',
-          settings: '设置', presetTab: '预设', otherTab: '其它', presetHint: '每个预设是一张卡片，可新建、编辑、删除；改动会自动保存。新建/编辑 Agent 时可在下拉框选择并二次编辑。',
+          settings: '设置', presetTab: '预设', generalTab: '通用设置', otherTab: '其它', presetHint: '每个预设是一张卡片，可新建、编辑、删除；改动会自动保存。新建/编辑 Agent 时可在下拉框选择并二次编辑。',
+          initTemplateLabel: '实例化首句提示词模板', initTemplateHint: 'Agent 实例化/刷新实例时发送的第一句话模板。可用占位符：{name}（Agent 名称）、{identity}（身份）、{duties}（职责）、{permissions}（权限设定）。改动自动保存。',
+          resetDefault: '恢复默认模板',
           autoSaved: '改动已自动保存', saving: '正在保存…', saveFailed: '保存失败', loading: '加载中…',
           presetIdentity: '身份设定', presetDuties: '职责边界', presetSave: '保存进度提示词', presetRestore: '恢复进度提示词', settingsOtherHint: '其它设置（预留）。',
           backToHome: '返回', newPreset: '新建预设', editPreset: '编辑', done: '完成', delete: '删除',
@@ -2210,7 +2265,9 @@
           title: 'Team Hub', panel: 'Team canvas', workspaceAction: 'Open in Team Hub', refresh: 'Refresh', newAgent: 'New agent',
           boundWorkspace: 'Bound workspace', globalWorkspace: 'Global view (no workspace)',
           basicTab: 'Basic', refreshTab: 'Progress prompts', permTab: 'Permissions', sessionTab: 'Session',
-          settings: 'Settings', presetTab: 'Presets', otherTab: 'Other', presetHint: 'Each preset is a card you can create, edit and delete; changes are saved automatically. Pick one in the agent form dropdown and edit it further.',
+          settings: 'Settings', presetTab: 'Presets', generalTab: 'General', otherTab: 'Other', presetHint: 'Each preset is a card you can create, edit and delete; changes are saved automatically. Pick one in the agent form dropdown and edit it further.',
+          initTemplateLabel: 'Instantiation prompt template', initTemplateHint: 'The first message sent when an Agent is instantiated or refreshed. Placeholders: {name}, {identity}, {duties}, {permissions}. Changes save automatically.',
+          resetDefault: 'Restore default',
           autoSaved: 'Changes saved automatically', saving: 'Saving…', saveFailed: 'Save failed', loading: 'Loading…',
           presetIdentity: 'Identity', presetDuties: 'Responsibilities', presetSave: 'Save-progress prompt', presetRestore: 'Restore-progress prompt', settingsOtherHint: 'Other settings (reserved).',
           backToHome: 'Back', newPreset: 'New preset', editPreset: 'Edit', done: 'Done', delete: 'Delete',
@@ -2246,6 +2303,8 @@
         ctx.effect(() => ctx.locale.register(NS, DICT), 'team-hub: dict')
         const t = ctx.locale.bind(NS)
         const openSession = (id) => { if (id) ctx.uiWorkspace?.openSession(id) }
+        // 载入可配置的实例化首句模板；设置页保存后也会刷新这个缓存。
+        api('/settings').then((d) => { if (d?.settings?.initPromptTemplate) initTemplate = d.settings.initPromptTemplate }).catch(() => {})
 
         // 每次离开主面板就把入口默认视图重置为「缩略图列表」；
         // 只有「工作区右键 → 在团队中枢打开」会把 entryView 设为 canvas 后立刻进入。
