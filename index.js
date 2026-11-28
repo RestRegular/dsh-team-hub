@@ -233,8 +233,10 @@ function createStore() {
       const list = Array.isArray(board.toolLogs) ? board.toolLogs : []
       return agentId ? list.filter((l) => l.agentId === agentId) : list.slice()
     },
-    /** Agent 提交到看板的内容（按 Agent 标签页隔离，前端按 agentId 分组）。 */
-    submitPanel({ id, agentId, agentName, title, template, contentType, content, renderCode, layout }) {
+    /** Agent 提交到看板的内容（按 Agent 标签页隔离，前端按 agentId 分组）。
+     *  location='board'（默认）进团队看板；'agentCard' 进卡片右侧即时信息区，
+     *  每次新提交覆盖同 Agent 上一条 agentCard 记录（本文件只留最新一条）。 */
+    submitPanel({ id, agentId, agentName, title, template, contentType, content, renderCode, layout, location }) {
       board.panels = Array.isArray(board.panels) ? board.panels : []
       const pid = id || randomUUID()
       const existing = id ? board.panels.find((p) => p.id === pid) : undefined
@@ -244,6 +246,7 @@ function createStore() {
         width: Number.isFinite(layout.width) ? layout.width : (existing?.layout?.width ?? 320),
         height: Number.isFinite(layout.height) ? layout.height : (existing?.layout?.height ?? 200),
       } : (existing?.layout ?? { x: 0, y: 0, width: 320, height: 200 })
+      const loc = ['board', 'agentCard'].includes(location) ? location : (existing?.location ?? 'board')
       const panel = {
         id: pid,
         agentId: agentId ?? existing?.agentId ?? null,
@@ -257,11 +260,16 @@ function createStore() {
         // Agent 自写渲染代码只做纯展示存储，不在此执行；前端用 sandbox iframe 或安全渲染。
         renderCode: String(renderCode ?? existing?.renderCode ?? '').slice(0, 20000),
         layout: safeLayout,
+        location: loc,
         updatedAt: Date.now(),
         createdAt: existing?.createdAt ?? Date.now(),
       }
       if (existing) Object.assign(existing, panel)
       else board.panels.push(panel)
+      // agentCard 即时信息区只展示最新：同 Agent 的旧 agentCard 记录直接移除（被覆盖）。
+      if (loc === 'agentCard') {
+        board.panels = board.panels.filter((p) => p.id === pid || p.location !== 'agentCard' || p.agentId !== panel.agentId)
+      }
       if (board.panels.length > 500) board.panels.splice(0, board.panels.length - 500)
       save()
       return panel
@@ -668,8 +676,12 @@ function registerTools(ctx, store) {
     }),
     defineTool({
       name: 'team_hub_submit_panel',
-      description: '以本会话绑定的 Agent 身份提交或更新看板内容：把数据/正文或自写渲染代码提交到团队看板，前端按 contentType 自动美化渲染。带 id 时更新自己已提交的那条记录。',
+      description: '以本会话绑定的 Agent 身份提交或更新内容：默认提交到团队看板（可在看板里长期查看），也可提交到本 Agent 卡片右侧的即时信息区（内容少、会被下一次提交覆盖，适合让用户立刻了解进展）。前端按 contentType 自动美化渲染。带 id 时更新自己已提交的那条记录。',
       parameters: {
+        location: {
+          type: 'string', enum: ['board', 'agentCard'],
+          description: "提交位置，默认 'board'（团队看板）。'agentCard' = 本 Agent 卡片右侧外部区域，展示少量内容，下一次提交会覆盖本 Agent 之前的即时信息；适合需要让用户即时了解的内容。",
+        },
         id: { type: 'string', description: '要更新的看板记录 id（可选）。提供时更新该记录，仅允许更新属于自己的记录；省略则新建。' },
         title: { type: 'string', description: '标签页标题（可选，缺省用 Agent 名称）' },
         template: {
@@ -717,8 +729,10 @@ function registerTools(ctx, store) {
           content: args.content,
           renderCode: args.renderCode,
           layout: args.layout,
+          location: args.location,
         })
-        return `面板内容已${args.id ? '更新' : '提交'}：${panel.title} (id=${panel.id}, 类型=${panel.contentType}, template=${panel.template})。团队看板可见。`
+        const where = panel.location === 'agentCard' ? 'Agent 卡片即时信息区（覆盖上一条）' : '团队看板'
+        return `内容已${args.id ? '更新' : '提交'}：${panel.title} (id=${panel.id}, 类型=${panel.contentType}, template=${panel.template})，位置=${where}。`
       },
     }),
   ]

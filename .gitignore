@@ -2,3 +2,4 @@
 .dsh-probe/
 node_modules/
 *.log
+.codegraph/

@@ -339,8 +339,8 @@
 .th-packet { fill:var(--dsw-alias-brand-primary); }
 .th-node { position:absolute; width:236px; will-change:transform; transition:transform .18s cubic-bezier(.2,.8,.2,1); }
 .th-node.dragging-node { transition:none; z-index:20; }
-/* Agent 卡片右侧外部：未查看看板提交记录窄列表 */
-.th-card-unread { position:absolute; left:calc(100% + 10px); top:0; width:150px; max-height:150px; display:flex; flex-direction:column; background:var(--dsw-alias-bg-layer-1); border:1px solid var(--dsw-alias-brand-primary); border-radius:10px; box-shadow:0 4px 14px rgba(0,0,0,.16); overflow:hidden; cursor:default; }
+/* Agent 卡片左侧外部：未查看看板提交记录窄列表 */
+.th-card-unread { position:absolute; right:calc(100% + 10px); top:0; width:150px; max-height:150px; display:flex; flex-direction:column; background:var(--dsw-alias-bg-layer-1); border:1px solid var(--dsw-alias-brand-primary); border-radius:10px; box-shadow:0 4px 14px rgba(0,0,0,.16); overflow:hidden; cursor:default; }
 .th-unread-title { flex:0 0 auto; padding:5px 8px; font-size:10px; font-weight:700; color:var(--dsw-alias-brand-primary); background:color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent); border-bottom:1px solid var(--dsw-alias-border-l1); }
 .th-unread-list { flex:1 1 auto; min-height:0; overflow-y:auto; padding:4px; display:flex; flex-direction:column; gap:3px; }
 .th-unread-row { display:flex; align-items:center; gap:2px; }
@@ -350,6 +350,12 @@
 .th-unread-item:hover { background:var(--dsw-alias-interactive-bg-hover); color:var(--dsw-alias-brand-primary); }
 .th-card-unread, .th-card-unread * { cursor:default !important; }
 .th-unread-item, .th-unread-dismiss { cursor:pointer !important; }
+/* Agent 卡片右侧外部：即时信息区（最新一条覆盖旧内容） */
+.th-card-spot { position:absolute; left:calc(100% + 10px); top:0; width:190px; max-height:170px; display:flex; flex-direction:column; background:var(--dsw-alias-bg-layer-1); border:1px solid var(--dsw-alias-state-warn-primary); border-radius:10px; box-shadow:0 4px 14px rgba(0,0,0,.16); overflow:hidden; cursor:default; animation:th-pop .28s ease both; }
+.th-spot-title { flex:0 0 auto; display:flex; align-items:center; gap:5px; padding:5px 8px; font-size:10px; font-weight:700; color:var(--dsw-alias-state-warn-primary); background:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 10%, transparent); border-bottom:1px solid var(--dsw-alias-border-l1); }
+.th-spot-body { flex:1 1 auto; min-height:0; overflow:hidden; background:var(--dsw-alias-bg-layer-2); }
+.th-spot-frame { width:100%; height:100%; border:0; display:block; background:#fff; }
+.th-card-spot, .th-card-spot * { cursor:default !important; }
 .th-card { position:relative; width:236px; border:1px solid var(--dsw-alias-border-l2); border-radius:14px; background:var(--dsw-alias-bg-layer-1); box-shadow:0 6px 22px rgba(0,0,0,.14); overflow:hidden; transition:box-shadow .18s ease, border-color .18s ease; }
 .th-card:hover { box-shadow:0 10px 32px rgba(0,0,0,.22); border-color:var(--dsw-alias-brand-primary); }
 /* 当前会话对应的 Agent 卡片：加粗高亮边框 + 外发光，突出显示 */
@@ -581,7 +587,7 @@
         )
       }
 
-      function AgentCard({ agent, feed, notices, statusMap, active, unreadPanels, onPanelClick, onPanelDismiss, onDragStart, onMessage, onOpen, onEdit, onRemove, onStatus, onInstantiate, onRefresh, onLogs }) {
+      function AgentCard({ agent, feed, notices, statusMap, active, unreadPanels, cardSpot, onPanelClick, onPanelDismiss, onDragStart, onMessage, onOpen, onEdit, onRemove, onStatus, onInstantiate, onRefresh, onLogs }) {
         const status = effectiveStatus(agent, statusMap)
         const sid = agent.sessionId
         const extra = sid ? (notices[sid] || []) : []
@@ -628,7 +634,7 @@
                   ),
                 ),
           ),
-          // 卡片右侧外部：未查看的看板提交记录窄列表。
+          // 卡片左侧外部：未查看的看板提交记录窄列表。
           unreadPanels && unreadPanels.length
             ? h('div', { className: 'th-card-unread' },
                 h('div', { className: 'th-unread-title' }, `📋 新提交 (${unreadPanels.length})`),
@@ -643,6 +649,20 @@
                       onClick: (e) => { e.stopPropagation(); onPanelDismiss?.(p) },
                     }, '×'),
                   )),
+                ),
+              )
+            : null,
+          // 卡片右侧外部：Agent 即时信息区（location='agentCard' 的最新提交，覆盖式展示）。
+          cardSpot
+            ? h('div', { className: 'th-card-spot', title: cardSpot.title || '即时信息' },
+                h('div', { className: 'th-spot-title' }, `⚡ ${cardSpot.title || '即时信息'}`),
+                h('div', { className: 'th-spot-body' },
+                  h('iframe', {
+                    className: 'th-spot-frame', sandbox: 'allow-scripts', title: cardSpot.title || '即时信息',
+                    srcDoc: WRAP_HTML(cardSpot.template === 'custom'
+                      ? (cardSpot.renderCode || `<pre>${escapeHtml(cardSpot.content || '')}</pre>`)
+                      : renderPanelBody(cardSpot)),
+                  }),
                 ),
               )
             : null,
@@ -1338,7 +1358,11 @@
         }
         const onStagePointerUp = () => { stagePanRef.current = null; setStagePanning(false) }
         const load = useCallback(async () => {
-          try { setPanels((await api('/panels')) || []) } catch {}
+          try {
+            const all = (await api('/panels')) || []
+            // 卡片即时信息区（agentCard）只显示在卡片上，不进团队看板记录列表。
+            setPanels(all.filter((p) => p.location !== 'agentCard'))
+          } catch {}
         }, [])
         useEffect(() => { load(); const id = setInterval(load, 5000); return () => clearInterval(id) }, [load])
         useEffect(() => { load() }, [refreshKey, load])
@@ -1562,9 +1586,9 @@
         return selected
       }
 
-      function AgentNode({ agent, ctx, notices, statusMap, active, unreadPanels, onPanelClick, onPanelDismiss, ...handlers }) {
+      function AgentNode({ agent, ctx, notices, statusMap, active, unreadPanels, cardSpot, onPanelClick, onPanelDismiss, ...handlers }) {
         const feed = useAgentFeed(ctx, agent.sessionId)
-        return h(AgentCard, { agent, feed, notices, statusMap, active, unreadPanels, onPanelClick, onPanelDismiss, ...handlers })
+        return h(AgentCard, { agent, feed, notices, statusMap, active, unreadPanels, cardSpot, onPanelClick, onPanelDismiss, ...handlers })
       }
 
       function TeamHubPage(props) {
@@ -1630,8 +1654,10 @@
         // 侧栏概览：无绑定工作区时展示缩略图，有绑定则直接进入该工作区画布。
         const [overviewMode, setOverviewMode] = useState(initialOverview)
         const [allBoards, setAllBoards] = useState({})
-        // 卡片右侧未查看的看板提交记录（按 agentId 分组）；seenPanels 存在 localStorage。
+        // 卡片左侧未查看的看板提交记录（按 agentId 分组）；seenPanels 存在 localStorage。
         const [unreadByAgent, setUnreadByAgent] = useState({})
+        // 卡片右侧即时信息：每个 Agent 最新一条 location='agentCard' 提交（新提交覆盖旧内容）。
+        const [cardSpotByAgent, setCardSpotByAgent] = useState({})
         // 从卡片新提交标题点进来时要自动加入看板展示区的记录 id。
         const [autoAddPanel, setAutoAddPanel] = useState(null)
         const userNavigatedRef = useRef(false) // 用户是否手动点过缩略图/返回列表
@@ -1670,15 +1696,23 @@
           try {
             const snap = await api('/state')
             setAllBoards(snap)
-            // 每个 Agent 的未查看看板记录（排除已 seen 的）。
+            // 每个 Agent 的未查看看板记录（排除已 seen 的、以及 agentCard 即时信息——它直接显示在卡片上，不进提醒列表）。
             const groups = {}
+            const spots = {}
             for (const p of (snap?.panels || [])) {
-              if (seenPanels.has(p.id)) continue
               const k = p.agentId || 'unknown'
+              if (p.location === 'agentCard') {
+                // Host 侧保证同 Agent 只留最新一条；这里仍按 updatedAt 取最大，双保险。
+                const cur = spots[k]
+                if (!cur || (p.updatedAt || p.createdAt || 0) > (cur.updatedAt || cur.createdAt || 0)) spots[k] = p
+                continue
+              }
+              if (seenPanels.has(p.id)) continue
               ;(groups[k] || (groups[k] = [])).push(p)
             }
             for (const k of Object.keys(groups)) groups[k].sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0))
             setUnreadByAgent(groups)
+            setCardSpotByAgent(spots)
           } catch {}
         }, [])
         useEffect(() => { refreshAll() }, [refreshAll])
@@ -2196,6 +2230,7 @@
                   key: a.id, agent: a, ctx, notices, statusMap,
                   active: !!(props.compact && sidebarSessionId && a.sessionId === sidebarSessionId),
                   unreadPanels: unreadByAgent[a.id] || [],
+                  cardSpot: cardSpotByAgent[a.id] || null,
                   onPanelClick: openPanelFromCard,
                   onPanelDismiss: dismissPanelFromCard,
                   onDragStart,
