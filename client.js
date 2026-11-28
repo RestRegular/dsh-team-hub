@@ -439,8 +439,10 @@
 .th-stage-toolbar button:hover { background:var(--dsw-alias-interactive-bg-hover); }
 .th-stage-toolbar span { min-width:42px; text-align:center; font-size:10.5px; color:var(--dsw-alias-label-secondary); font-variant-numeric:tabular-nums; }
 /* 展示区始终白色网格；overflow hidden 由内部 world 层 transform 平移 */
-.th-panel-stage { position:relative; flex:1 1 auto; min-height:0; overflow:hidden; cursor:grab; background-color:#ffffff; background-image:linear-gradient(to right, #e8ecf3 1px, transparent 1px), linear-gradient(to bottom, #e8ecf3 1px, transparent 1px); background-size:22px 22px; border:1px solid var(--dsw-alias-border-l1); border-radius:10px; }
-.th-panel-stage:active { cursor:grabbing; }
+.th-panel-stage { position:relative; flex:1 1 auto; min-height:0; overflow:hidden; cursor:var(--th-cursor, grab); background-color:#ffffff; background-image:linear-gradient(to right, #e8ecf3 1px, transparent 1px), linear-gradient(to bottom, #e8ecf3 1px, transparent 1px); background-size:22px 22px; border:1px solid var(--dsw-alias-border-l1); border-radius:10px; }
+.th-panel-stage *, .th-panel-card, .th-panel-card * { cursor:var(--th-cursor, grab) !important; }
+.th-stage-toolbar, .th-stage-toolbar * { cursor:pointer !important; }
+.th-panel-card button, .th-panel-head button { cursor:pointer !important; }
 .th-panel-world { position:absolute; left:0; top:0; transform-origin:0 0; width:100%; height:100%; }
 /* 自定义样式下拉框 */
 .th-dropdown { position:relative; }
@@ -1226,10 +1228,16 @@
         // 展示舞台的缩放与平移（整块看板相对视口）。
         const [stageZoom, setStageZoom] = useState(1)
         const [stagePan, setStagePan] = useState({ x: 0, y: 0 })
+        const [stagePanning, setStagePanning] = useState(false)
         const stageRef = useRef(null)
         const stagePanRef = useRef(null)
         const stageZoomRef = useRef(1)
         useEffect(() => { stageZoomRef.current = stageZoom }, [stageZoom])
+        // 看板舞台也用自定义鼠标样式，尺寸随 stageZoom 变化，拖拽时变抓取手势。
+        useEffect(() => {
+          const el = stageRef.current
+          if (el) el.style.setProperty('--th-cursor', makeCursor(stageZoom, stagePanning))
+        }, [stageZoom, stagePanning, tab])
         const setStageZoomClamped = (v) => setStageZoom(Math.min(2.5, Math.max(0.3, Math.round(v * 10) / 10)))
         // Ctrl+滚轮以鼠标为锚点缩放舞台；普通滚轮平移舞台。
         useEffect(() => {
@@ -1257,13 +1265,14 @@
           if (ev.button !== 0) return
           if (ev.target.closest('.th-panel-card')) return
           stagePanRef.current = { sx: ev.clientX, sy: ev.clientY, ox: stagePan.x, oy: stagePan.y }
+          setStagePanning(true)
         }
         const onStagePointerMove = (ev) => {
           const d = stagePanRef.current
           if (!d) return
           setStagePan({ x: d.ox + ev.clientX - d.sx, y: d.oy + ev.clientY - d.sy })
         }
-        const onStagePointerUp = () => { stagePanRef.current = null }
+        const onStagePointerUp = () => { stagePanRef.current = null; setStagePanning(false) }
         const load = useCallback(async () => {
           try { setPanels((await api('/panels')) || []) } catch {}
         }, [])
