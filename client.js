@@ -1870,7 +1870,7 @@
 
         return h('div', { className: `th-root ${props.compact ? 'th-compact' : ''}` },
           h('div', { className: 'th-bar' },
-            // 回到首页按钮：统一文案「返回首页」，位置固定在顶部按钮区最左侧。
+            // 返回按钮：统一文案「返回」，位置固定在顶部按钮区最左侧。
             !overviewMode
               ? h('button', {
                   className: 'th-btn',
@@ -1975,7 +1975,7 @@
           settings: '设置', presetTab: '预设', otherTab: '其它', presetHint: '每个预设是一张卡片，可新建、编辑、删除；改动会自动保存。新建/编辑 Agent 时可在下拉框选择并二次编辑。',
           autoSaved: '改动已自动保存', saving: '正在保存…', saveFailed: '保存失败', loading: '加载中…',
           presetIdentity: '身份设定', presetDuties: '职责边界', presetSave: '保存进度提示词', presetRestore: '恢复进度提示词', settingsOtherHint: '其它设置（预留）。',
-          backToHome: '返回首页', newPreset: '新建预设', editPreset: '编辑', done: '完成', delete: '删除',
+          backToHome: '返回', newPreset: '新建预设', editPreset: '编辑', done: '完成', delete: '删除',
           presetName: '预设名称', presetContent: '预设内容', unnamedPreset: '未命名预设', empty: '（空）', noPresets: '暂无预设，点「新建预设」添加。',
           presetHintIdentity: 'Agent 的身份设定预设。', presetHintDuties: 'Agent 的职责边界预设。', presetHintSave: '刷新实例时保存进度用的提示词预设。', presetHintRestore: '刷新实例时恢复进度用的提示词预设。',
           noPanels: '暂无看板内容。Agent 可通过 team_hub_submit_panel 工具提交。',
@@ -2007,7 +2007,7 @@
           settings: 'Settings', presetTab: 'Presets', otherTab: 'Other', presetHint: 'Each preset is a card you can create, edit and delete; changes are saved automatically. Pick one in the agent form dropdown and edit it further.',
           autoSaved: 'Changes saved automatically', saving: 'Saving…', saveFailed: 'Save failed', loading: 'Loading…',
           presetIdentity: 'Identity', presetDuties: 'Responsibilities', presetSave: 'Save-progress prompt', presetRestore: 'Restore-progress prompt', settingsOtherHint: 'Other settings (reserved).',
-          backToHome: 'Back to home', newPreset: 'New preset', editPreset: 'Edit', done: 'Done', delete: 'Delete',
+          backToHome: 'Back', newPreset: 'New preset', editPreset: 'Edit', done: 'Done', delete: 'Delete',
           presetName: 'Preset name', presetContent: 'Preset content', unnamedPreset: 'Untitled preset', empty: '(empty)', noPresets: 'No presets yet. Click "New preset" to add one.',
           presetHintIdentity: 'Identity presets for agents.', presetHintDuties: 'Responsibility presets for agents.', presetHintSave: 'Save-progress prompts used when refreshing an instance.', presetHintRestore: 'Restore-progress prompts used when refreshing an instance.',
           noPanels: 'No panel content yet. Agents can submit via team_hub_submit_panel.',
