@@ -296,7 +296,51 @@ function abortSignal() {
   return c.signal
 }
 
+/* ---------------------------------------- 刷新实例期间的消息暂存与重放 */
+// 刷新会归档旧会话；这期间别人发给该 Agent 的消息如果直接推给旧会话就会丢。
+// 所有消息都经 sessionPrompt 下发，因此在这里按 sessionId 暂存：
+//   oldSessionId -> [{ text, mode }]，刷新完成后按「插话优先、排队其次，同类合并成一条」重放到新会话。
+const heldPrompts = new Map()
+
+function holdPromptsFor(sessionId) {
+  if (sessionId) heldPrompts.set(sessionId, [])
+}
+function cancelHold(sessionId) {
+  if (sessionId) heldPrompts.delete(sessionId)
+}
+/** 重放暂存消息：steer 合并成一条先发，queue 合并成一条随后发。返回各类条数。 */
+async function replayHeldPrompts(ctx, oldSessionId, newSessionId) {
+  const items = heldPrompts.get(oldSessionId) || []
+  heldPrompts.delete(oldSessionId)
+  if (!newSessionId || items.length === 0) return { steer: 0, queue: 0 }
+  const controller = ctx.get('sessionController')
+  if (!controller || typeof controller.prompt !== 'function') throw new Error('sessionController 不可用')
+  const groups = { steer: items.filter((x) => x.mode === 'steer'), queue: items.filter((x) => x.mode === 'queue') }
+  const send = async (list, mode) => {
+    if (!list.length) return
+    const text = list.length === 1
+      ? list[0].text
+      : `【刷新期间${mode === 'steer' ? '插话' : '排队'}消息·共 ${list.length} 条，已合并】\n\n`
+        + list.map((x, i) => `${i + 1}. ${x.text}`).join('\n\n---\n\n')
+    const res = await controller.prompt({
+      requestId: randomUUID(), sessionId: newSessionId,
+      mode: mode === 'steer' ? 'steer' : 'queue',
+      content: [{ type: 'text', text }], clientTimeZone: 'Asia/Shanghai',
+    }, abortSignal())
+    if (res && res.ok === false) throw new Error(res.error?.message || '重放暂存消息失败')
+  }
+  // 先插话（立即打断新会话当前轮），再排队（按顺序处理）。
+  await send(groups.steer, 'steer')
+  await send(groups.queue, 'queue')
+  return { steer: groups.steer.length, queue: groups.queue.length }
+}
+
 async function sessionPrompt(ctx, agent, text, mode = 'queue') {
+  // 刷新期间：目标会话处于暂存态，先收集不发送。
+  if (agent?.sessionId && heldPrompts.has(agent.sessionId)) {
+    heldPrompts.get(agent.sessionId).push({ text, mode: mode === 'steer' ? 'steer' : 'queue', at: Date.now() })
+    return true
+  }
   const controller = ctx.get('sessionController')
   if (!controller || typeof controller.prompt !== 'function') throw new Error('sessionController 不可用')
   // mode: 'queue'（排队，followup）/ 'steer'（插话，当前轮下一 step 立即唤醒）。
@@ -464,6 +508,22 @@ function mountApi(ctx, store) {
             const agent = store.findAgent(url.searchParams.get('id'))
             if (!agent?.sessionId) return writeJson(res, { ok: true, value: '' })
             return writeJson(res, { ok: true, value: await sessionReply(ctx, agent.sessionId) })
+          }
+          // 刷新实例：开始/取消暂存发往指定会话的消息，完成后按规则重放到新会话。
+          if (path === '/refresh-hold' && method === 'POST') {
+            const body = await readBody(req)
+            holdPromptsFor(body.sessionId)
+            return writeJson(res, { ok: true, value: true })
+          }
+          if (path === '/refresh-replay' && method === 'POST') {
+            const body = await readBody(req)
+            const counts = await replayHeldPrompts(ctx, body.oldSessionId, body.newSessionId)
+            return writeJson(res, { ok: true, value: counts })
+          }
+          if (path === '/refresh-hold/cancel' && method === 'POST') {
+            const body = await readBody(req)
+            cancelHold(body.sessionId)
+            return writeJson(res, { ok: true, value: true })
           }
           if (path === '/tool-logs' && method === 'GET') {
             return writeJson(res, { ok: true, value: store.toolLogs(url.searchParams.get('agentId') || undefined) })

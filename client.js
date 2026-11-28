@@ -1850,7 +1850,11 @@
           const ws = agent.workspaceId || workspaceId
           let step = 'start'
           const trace = (s) => { step = s; log(`↳ ${s}`) }
+          let holding = false
           try {
+            // 0a) 先开启暂存：刷新期间其他 Agent 发给本 Agent 的消息先收集，不推给即将归档的旧会话。
+            await api('/refresh-hold', { method: 'POST', body: { sessionId: oldSid } })
+            holding = true
             // 0) 先在刷新开始前捕获旧会话里还在排队（未处理）的消息。
             //    必须在发保存提示词 / wait 之前读：saveText 会追加到队列尾部，而 wait 会等到
             //    会话 idle（期间把所有排队消息都消费掉），之后再读就永远是空的。
@@ -1915,7 +1919,12 @@
             // 7) 重绑卡片
             trace('重绑卡片')
             await api('/agent', { method: 'POST', body: { ...agent, sessionId: newSid } })
-            log(`<b>${agent.name}</b> 已刷新实例并恢复进度${pending.length ? `，转移 ${pending.length} 条排队消息` : ''}`)
+            // 8) 重放刷新期间暂存的消息：先插话、后排队，同类合并成一条。
+            trace('重放刷新期间暂存的消息')
+            const replay = await api('/refresh-replay', { method: 'POST', body: { oldSessionId: oldSid, newSessionId: newSid } })
+            holding = false
+            const replayNote = replay ? `，重放暂存消息 插话${replay.steer}条/排队${replay.queue}条` : ''
+            log(`<b>${agent.name}</b> 已刷新实例并恢复进度${pending.length ? `，转移 ${pending.length} 条排队消息` : ''}${replayNote}`)
             notify('刷新实例完成')
             setRefreshing(null)
             await refresh()
@@ -1923,7 +1932,17 @@
             const msg = `刷新失败（${step}）: ${e?.message || e}`
             log(`<b style="color:var(--dsw-alias-state-error-primary)">${msg}</b>`)
             notify(msg)
-          } finally { setRefreshBusy(false) }
+          } finally {
+            // 若中途失败且未重放：尽量把暂存消息退回旧会话；旧会话可能已归档，失败则取消暂存避免永久收集。
+            if (holding) {
+              try {
+                await api('/refresh-replay', { method: 'POST', body: { oldSessionId: oldSid, newSessionId: oldSid } })
+              } catch {
+                try { await api('/refresh-hold/cancel', { method: 'POST', body: { sessionId: oldSid } }) } catch {}
+              }
+            }
+            setRefreshBusy(false)
+          }
         }
 
         // 上下文上限自动刷新：对设置了 contextLimit（>0）的已实例化 Agent 定时读取
