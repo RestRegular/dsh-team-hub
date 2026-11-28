@@ -29,7 +29,7 @@
 
 - `team_hub_list_agents`：列出全部 Agent。
 - `team_hub_find_agent`：按名称或 id 查找某个 Agent，Agent 之间可用名字互相查找。
-- `team_hub_send`：给另一个 Agent 发消息 / 派任务（同一入口，按名称或 id 指定目标），会在画布上形成一条协作连线与传递动画。参数 `mode` 可选 `queue`（默认，排队）或 `steer`（插话，立即打断并插入当前轮下一步）。
+- `team_hub_send`：给另一个 Agent 发消息 / 派任务（同一入口，按名称或 id 指定目标），会在画布上形成一条协作连线与传递动画。**参数 `mode` 为必选枚举，Agent 在工具调用时明确二选一**：`queue`（排队，等对方当前这轮跑完再处理、不打断）或 `steer`（插话，立即打断并插入对方当前轮的下一步，适合紧急消息）。
 - `team_hub_status`：查会话状态。
 - `team_hub_reply`：读最近回复。
 - `team_hub_create_agent`：新建卡片。

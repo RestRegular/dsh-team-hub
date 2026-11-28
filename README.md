@@ -7,7 +7,7 @@ DSH 团队中枢：无限画布式 Agent 协作看板。
 - 每会话 = 一个 Agent 卡片：实例化 / 刷新实例（新会话重发 Agent 设定与职责边界、恢复进度，并把旧会话未处理的排队消息转过去）/ 移除（自动归档会话，可恢复）/ 发消息（可选排队或插话）/ 工具日志。
 - 卡片上方外部聊天气泡滚动展示实时会话内容；协作动态完整记录面板与 Agent 间所有沟通（隐藏期间也不遗漏），协作连线配光点传递动画。
 - 团队看板浮窗：公开团队任务 + 全 Agent 工具调用日志。
-- 工具层：`team_hub_list_agents` / `find_agent` / `send` / `status` / `reply` / `create_agent` / `public_tasks` / `set_public_task`。
+- 工具层：`team_hub_list_agents` / `find_agent` / `send`（`mode` 必选，插话 steer / 排队 queue）/ `status` / `reply` / `create_agent` / `public_tasks` / `set_public_task`。
 - 编辑页可设会话默认权限（复用宿主原生选项，走 /permission 写入）与上下文上限自动刷新（默认关闭，达到占用阈值且空闲时自动保存→刷新实例→恢复）。
 - 缩略图只显示实际卡片的等比例微缩图，与实际画布布局一致，无虚构连线。
 - 权限：禁用工具为代码硬约束；身份与文件边界为提示词软约束。

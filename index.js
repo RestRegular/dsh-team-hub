@@ -469,12 +469,17 @@ function registerTools(ctx, store) {
     }),
     defineTool({
       name: 'team_hub_send',
-      description: '给另一个 Agent 发送消息或派发任务（两者同一入口）：可指定是「插话」还是「排队」，并在画布上显示两卡片之间的传递动画。可用名称或 id 指定目标。',
+      description: '给另一个 Agent 发送消息或派发任务（两者同一入口）：必须显式选择「插话」或「排队」发送，并在画布上显示两卡片之间的传递动画。可用名称或 id 指定目标。',
       parameters: {
         name: { type: 'string', description: '目标 Agent 的名称或 id（名称支持部分匹配）' },
         agentId: { type: 'string', description: '目标 Agent 的 id（与 name 二选一；都填优先 name）' },
         text: { type: 'string', required: true, description: '消息或任务正文' },
-        mode: { type: 'string', description: "发送方式：'queue'=排队（默认，等当前轮结束再处理）；'steer'=插话（当前轮下一 step 立即唤醒，打断正在生成的回复）。" },
+        mode: {
+          type: 'string',
+          required: true,
+          enum: ['queue', 'steer'],
+          description: '发送方式，必选：queue=排队（等对方当前这轮跑完再处理，不打断）；steer=插话（立即打断并插入对方当前轮的下一步，适合紧急消息）。',
+        },
       },
       output: jsonOut,
       async execute(args, exec) {
