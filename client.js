@@ -94,6 +94,27 @@
         if (!Array.isArray(content)) return ''
         return content.filter((b) => b && typeof b.text === 'string').map((b) => b.text).join('')
       }
+
+      /**
+       * 读取某个会话当前排队（未处理）的消息文本。
+       * 宿主 session.state 返回 queue: [{ placement:'queued'|'steering'|'context', content:[...] }]，
+       * 只取有文本的消息；'context' 是系统上下文注入，不是用户/团队消息，跳过。
+       */
+      async function pendingQueueTexts(ctx, sessionId) {
+        try {
+          const res = await ctx.remote.session.state({ sessionId })
+          if (!res || res.ok === false) return []
+          const value = res.value ?? res
+          const queue = Array.isArray(value?.queue) ? value.queue : []
+          const texts = []
+          for (const item of queue) {
+            if (!item || item.placement === 'context') continue
+            const text = contentText(item.content)
+            if (text.trim()) texts.push({ text, placement: item.placement })
+          }
+          return texts
+        } catch (err) { console.warn('[team-hub] read queue failed:', err?.message); return [] }
+      }
       function cleanUserText(text) {
         return String(text || '')
           .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '')
@@ -1151,7 +1172,7 @@
           } catch (e) { notify(`实例化失败: ${e.message}`) }
         }
 
-        /** 刷新实例：旧会话发保存进度→等其跑完→归档→建新会话→重发设定→发恢复进度→重绑。 */
+        /** 刷新实例：旧会话发保存进度→等其跑完→读未处理排队消息→归档→建新会话→重发设定→发恢复进度→重发排队消息→重绑。 */
         const runRefresh = async (agent, { saveText, restoreText }) => {
           if (!agent?.sessionId) { notify('该 Agent 还未实例化'); setRefreshing(null); return }
           setRefreshBusy(true)
@@ -1160,6 +1181,12 @@
           let step = 'start'
           const trace = (s) => { step = s; log(`↳ ${s}`) }
           try {
+            // 0) 先在刷新开始前捕获旧会话里还在排队（未处理）的消息。
+            //    必须在发保存提示词 / wait 之前读：saveText 会追加到队列尾部，而 wait 会等到
+            //    会话 idle（期间把所有排队消息都消费掉），之后再读就永远是空的。
+            trace('读取旧会话排队消息')
+            const pending = await pendingQueueTexts(ctx, oldSid)
+            if (pending.length) log(`发现 <b>${pending.length}</b> 条排队消息，将转移到新会话`)
             // 1) 旧会话发送保存进度提示词
             trace('发送保存进度提示词')
             notify('正在让旧会话保存进度…')
@@ -1174,17 +1201,18 @@
               const waitRes = await ctx.remote.session.wait({ sessionId: oldSid, timeoutMs: 60000, maxMessages: 6 })
               if (waitRes && waitRes.ok === false) throw new Error(`等待失败：${waitRes.error?.message || ''}`)
             }
-            // 3) 归档旧会话
+            // 4) 归档旧会话
             trace('归档旧会话')
             await ctx.uiWorkspace?.archiveSession(oldSid, { stopActivity: true })
             log(`<b>${agent.name}</b> 旧会话已归档`)
-            // 4) 建新会话
+            // 5) 建新会话
             trace('创建新会话')
             if (!ws) throw new Error('未绑定工作区')
             const newSid = await ctx.sessions.create({ workspaceId: ws })
             notify('新会话已创建，正在恢复进度…')
-            // 5) 新会话先重发 Agent 设定与职责边界（与「实例化」一致），再发恢复进度提示词。
-            //    必须重发：宿主侧 agent/created 软注入按 sessionId 找卡片，此时卡片还绑着旧会话，
+            // 6) 新会话先重发 Agent 设定与职责边界（与「实例化」一致），再发恢复进度提示词，
+            //    最后把旧会话未处理的排队消息按原顺序重发（统一按 queue 投递，保证顺序确定）。
+            //    设定必须重发：宿主侧 agent/created 软注入按 sessionId 找卡片，此时卡片还绑着旧会话，
             //    不会命中，所以设定只能靠这里显式发送，否则新会话的 Agent 不知道自己是谁、该做什么。
             await ctx.sessions.using(newSid, { source: 'teamHub' }, async (ref) => {
               await ref.ready
@@ -1196,15 +1224,27 @@
               const msgs = [{ type: 'text', text: restoreText?.trim() || t('defaultRestorePrompt') }]
               const res = await ref.binding.session.prompt(msgs, 'queue', undefined, crypto.randomUUID())
               if (res && res.ok === false) throw new Error(res.error?.message || '恢复提示词发送失败')
+              // 6b) 重发旧会话未处理的排队消息（按原顺序，均按 queue 投递，
+              //     避免 steer 插到 init/restore 之前，保证新会话里处理顺序确定）。
+              if (pending.length) {
+                trace(`重发 ${pending.length} 条排队消息`)
+                for (const item of pending) {
+                  const r = await ref.binding.session.prompt(
+                    [{ type: 'text', text: `【刷新前排队消息·已转移】\n${item.text}` }],
+                    'queue', undefined, crypto.randomUUID())
+                  if (r && r.ok === false) throw new Error(r.error?.message || '重发排队消息失败')
+                }
+                log(`已重发 <b>${pending.length}</b> 条排队消息到新会话`)
+              }
             })
             if (agent.defaultPermission) {
               await applySessionPermission(ctx, newSid, agent.defaultPermission)
               log(`<b>${agent.name}</b> 新会话权限已设为 ${agent.defaultPermission}`)
             }
-            // 6) 重绑卡片
+            // 7) 重绑卡片
             trace('重绑卡片')
             await api('/agent', { method: 'POST', body: { ...agent, sessionId: newSid } })
-            log(`<b>${agent.name}</b> 已刷新实例并恢复进度`)
+            log(`<b>${agent.name}</b> 已刷新实例并恢复进度${pending.length ? `，转移 ${pending.length} 条排队消息` : ''}`)
             notify('刷新实例完成')
             setRefreshing(null)
             await refresh()
@@ -1420,7 +1460,7 @@
           sendQueue: '排队发送', sendSteer: '插话发送',
           teamBoard: '团队看板', publicTasks: '公开团队任务', taskTitle: '任务标题', taskDetail: '任务详情',
           noTasks: '暂无公开任务', cycleStatus: '点击切换状态', toolLogs: '工具调用日志', allAgents: '全部 Agent', noLogs: '暂无工具调用日志',
-          refreshInstance: '刷新实例', refreshHint: '旧会话先按「保存进度提示词」收尾，等运行结束后自动归档；新会话会重新发送 Agent 的设定与职责边界，再发送「恢复进度提示词」。',
+          refreshInstance: '刷新实例', refreshHint: '旧会话先按「保存进度提示词」收尾，等运行结束后自动归档；旧会话里还没处理的排队消息会自动转移到新会话；新会话会重新发送 Agent 的设定与职责边界，再发送「恢复进度提示词」。',
           savePrompt: '保存进度提示词', restorePrompt: '恢复进度提示词',
           defaultSavePrompt: '请总结当前进度与待办，写入你的记忆，方便在新会话中恢复。完成后回复“已保存”。',
           defaultRestorePrompt: '请从记忆中恢复之前的进度与待办，继续工作。',
@@ -1443,7 +1483,7 @@
           sendQueue: 'Queue', sendSteer: 'Interject',
           teamBoard: 'Team board', publicTasks: 'Public team tasks', taskTitle: 'Task title', taskDetail: 'Task detail',
           noTasks: 'No public tasks', cycleStatus: 'Click to cycle status', toolLogs: 'Tool call logs', allAgents: 'All agents', noLogs: 'No tool call logs',
-          refreshInstance: 'Refresh instance', refreshHint: 'The old session wraps up with the save-progress prompt, then is archived; the new session re-sends the agent identity and responsibilities, then receives the restore-progress prompt.',
+          refreshInstance: 'Refresh instance', refreshHint: 'The old session wraps up with the save-progress prompt, then is archived; any unprocessed queued messages are transferred to the new session, which re-sends the agent identity and responsibilities, then receives the restore-progress prompt.',
           savePrompt: 'Save-progress prompt', restorePrompt: 'Restore-progress prompt',
           defaultSavePrompt: 'Summarize your current progress and TODOs into memory so a new session can resume. Reply "saved" when done.',
           defaultRestorePrompt: 'Resume your previous progress and TODOs from memory, then continue working.',
