@@ -17,12 +17,6 @@
       const PANEL_ID = 'team-hub'
       const NS = 'teamHub'
       const API = '/team-hub/api'
-      // 轻量事件总线：把 useRemoteNotices 等子 hook 捕获的协作事件送到画布的「协作动态」。
-      const collabBus = {
-        listeners: new Set(),
-        emit(ev) { for (const l of Array.from(this.listeners)) { try { l(ev) } catch {} } },
-        on(l) { this.listeners.add(l); return () => this.listeners.delete(l) },
-      }
       const TAB_KIND = 'team-hub-canvas'
       const TAB_ID = '@restregular/dsh-team-hub/canvas'
       let boundWorkspace = null
@@ -227,7 +221,6 @@
               ? `审批请求：${payload.toolName || ''}${payload.reason ? ` — ${payload.reason}` : ''}`
               : `提问：${(payload.questions || []).map((q) => q.question || q.title || '').join(' / ')}`
             setNotices((m) => ({ ...m, [sid]: [...(m[sid] || []), { kind, text, ts: Date.now() }].slice(-8) }))
-            collabBus.emit({ kind: 'notice', sessionId: sid, noticeKind: kind, text })
           }
           try {
             const offA = ctx.remote.$on('approval/request', (p) => push('approval', p))
@@ -277,7 +270,6 @@
 .th-compact .th-btn { padding:4px 8px; font-size:11px; }
 .th-compact .th-zoom button { width:20px; height:20px; }
 .th-compact .th-zoom span { min-width:38px; font-size:10px; }
-.th-compact .th-activity { width:200px; max-height:42%; top:auto; bottom:12px; right:10px; font-size:11px; padding:10px; }
 /* 工作区画布缩略图概览 */
 .th-thumbs { flex:1 1 auto; min-height:0; overflow:auto; padding:12px; display:grid; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); gap:12px; align-content:start; }
 .th-thumb { appearance:none; text-align:left; border:1px solid var(--dsw-alias-border-l2); border-radius:12px; background:var(--dsw-alias-bg-layer-2); padding:10px; cursor:pointer; transition:border-color .16s ease, transform .16s ease, box-shadow .16s ease; color:var(--dsw-alias-label-primary); font-family:inherit; }
@@ -397,14 +389,8 @@
 .th-send-mode { flex:1 1 0; appearance:none; border:1px solid var(--dsw-alias-border-l2); background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-secondary); border-radius:8px; padding:7px 10px; font-size:12px; cursor:pointer; transition:all .16s ease; }
 .th-send-mode:hover { border-color:var(--dsw-alias-brand-primary); }
 .th-send-mode.on { color:var(--dsw-alias-brand-primary); border-color:var(--dsw-alias-brand-primary); background:color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, var(--dsw-alias-bg-layer-2)); font-weight:600; }
-.th-activity { position:absolute; right:14px; top:14px; width:272px; max-height:calc(100% - 28px); overflow:auto; background:var(--dsw-alias-bg-layer-1); border:1px solid var(--dsw-alias-border-l1); border-radius:14px; padding:12px; font-size:12px; z-index:4; box-shadow:0 8px 28px rgba(0,0,0,.16); display:flex; flex-direction:column; gap:8px; }
-.th-activity-title { display:flex; align-items:center; gap:7px; font-size:12px; font-weight:700; color:var(--dsw-alias-label-primary); padding:2px 2px 9px; border-bottom:1px solid var(--dsw-alias-border-l1); }
-.th-activity-title::before { content:''; width:7px; height:7px; border-radius:50%; background:var(--dsw-alias-brand-primary); box-shadow:0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, transparent); }
-.th-log { position:relative; padding:8px 10px 8px 12px; background:var(--dsw-alias-bg-base); border:1px solid var(--dsw-alias-border-l1); border-radius:9px; color:var(--dsw-alias-label-secondary); line-height:1.5; animation:th-slide .3s ease both; }
-.th-log::before { content:''; position:absolute; left:0; top:8px; bottom:8px; width:3px; border-radius:3px; background:var(--dsw-alias-brand-primary); opacity:.65; }
-.th-log-time { display:block; margin-top:3px; font-size:10px; opacity:.6; font-variant-numeric:tabular-nums; }
+/* 工具日志面板仍用 th-log-* 样式；协作动态面板已移除 */
 @keyframes th-slide { from{opacity:0; transform:translateX(10px)} to{opacity:1; transform:none} }
-.th-log b { color:var(--dsw-alias-label-primary); font-weight:650; }
 /* 团队看板浮窗 */
 .th-board-panel { position:absolute; right:14px; top:56px; width:380px; max-height:calc(100% - 70px); overflow:auto; background:var(--dsw-alias-bg-overlay); border:1px solid var(--dsw-alias-border-l2); border-radius:14px; box-shadow:0 12px 40px rgba(0,0,0,.3); z-index:60; animation:th-rise .2s ease both; padding:14px 16px; }
 .th-board-head { display:flex; align-items:center; margin-bottom:10px; }
@@ -414,8 +400,21 @@
 .th-task-add { display:flex; gap:6px; margin-bottom:8px; }
 .th-task-add .th-input { flex:1 1 auto; min-width:0; padding:5px 8px; font-size:11px; }
 .th-task-add .th-btn { flex:0 0 auto; padding:4px 10px; }
-.th-board-wide { width:min(94vw, 980px); height:min(86vh, 760px); display:flex; flex-direction:column; }
-.th-board-tabs { display:flex; gap:4px; flex-wrap:wrap; border-bottom:1px solid var(--dsw-alias-border-l1); padding-bottom:6px; margin-bottom:8px; }
+.th-board-wide { width:min(94vw, 1080px); height:min(88vh, 800px); display:flex; flex-direction:column; }
+.th-board-tabs { display:flex; gap:4px; flex-wrap:wrap; border-bottom:1px solid var(--dsw-alias-border-l1); padding-bottom:6px; margin-bottom:8px; flex:0 0 auto; }
+.th-board-columns { flex:1 1 auto; min-height:0; display:flex; gap:10px; }
+.th-board-left { flex:0 0 290px; display:flex; flex-direction:column; min-height:0; border:1px solid var(--dsw-alias-border-l1); border-radius:10px; background:var(--dsw-alias-bg-layer-1); overflow:hidden; }
+.th-board-right { flex:1 1 auto; min-width:0; min-height:0; display:flex; flex-direction:column; }
+.th-filter-bar { display:flex; flex-direction:column; gap:6px; padding:10px; border-bottom:1px solid var(--dsw-alias-border-l1); flex:0 0 auto; }
+.th-filter-bar .th-input { padding:6px 8px; font-size:11.5px; }
+.th-board-section-title { padding:10px; font-size:12px; font-weight:650; border-bottom:1px solid var(--dsw-alias-border-l1); }
+.th-board-records { flex:1 1 auto; min-height:0; overflow:auto; padding:8px; display:flex; flex-direction:column; gap:6px; }
+.th-board-record { appearance:none; text-align:left; display:flex; flex-direction:column; gap:3px; border:1px solid var(--dsw-alias-border-l1); border-radius:8px; background:var(--dsw-alias-bg-base); color:var(--dsw-alias-label-primary); padding:8px 10px; cursor:pointer; transition:border-color .16s ease, background .16s ease; font-family:inherit; }
+.th-board-record:hover { border-color:var(--dsw-alias-brand-primary); background:var(--dsw-alias-interactive-bg-hover); }
+.th-board-rec-title { font-size:12px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.th-board-rec-time { font-size:10px; color:var(--dsw-alias-label-secondary); }
+.th-board-rec-tpl { font-size:9px; color:var(--dsw-alias-brand-primary); align-self:flex-start; border:1px solid var(--dsw-alias-border-l2); border-radius:5px; padding:1px 5px; }
+.th-board-empty { flex:1 1 auto; display:flex; align-items:center; justify-content:center; border:1px dashed var(--dsw-alias-border-l2); border-radius:10px; }
 .th-panel-stage { position:relative; flex:1 1 auto; min-height:0; overflow:auto; background-color:var(--dsw-alias-bg-base); background-image:linear-gradient(to right, var(--dsw-alias-border-l1) 1px, transparent 1px), linear-gradient(to bottom, var(--dsw-alias-border-l1) 1px, transparent 1px); background-size:20px 20px; border-radius:10px; }
 .th-panel-card { position:absolute; display:flex; flex-direction:column; background:var(--dsw-alias-bg-layer-1); border:1px solid var(--dsw-alias-border-l2); border-radius:10px; box-shadow:0 6px 20px rgba(0,0,0,.18); overflow:hidden; }
 .th-panel-head { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 10px; font-size:12px; font-weight:650; cursor:move; user-select:none; background:var(--dsw-alias-bg-layer-2); border-bottom:1px solid var(--dsw-alias-border-l1); }
@@ -901,7 +900,7 @@
       // 因而是不透明源，跑不了父页面 DOM / cookie，既自由又隔离。
       const WRAP_HTML = (body) => `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;padding:0;height:100%;font-size:13px;color:#222;font-family:inherit}body{overflow:auto}</style></head><body>${body}</body></html>`
 
-      function PanelCard({ panel, onRemove, onLayout }) {
+      function PanelCard({ panel, onClose, onLayout }) {
         const [pos, setPos] = useState(() => panel.layout || { x: 0, y: 0, width: 460, height: 260 })
         const dragRef = useRef(null)
         const [size, setSize] = useState({ w: pos.width || 460, h: pos.height || 260 })
@@ -940,7 +939,7 @@
         },
           h('div', { className: 'th-panel-head', onPointerDown, onPointerMove, onPointerUp },
             h('span', null, `${panel.agentName || 'Agent'} · ${panel.title || '看板'}`),
-            h('button', { className: 'th-x', title: '删除', onClick: () => onRemove(panel.id) }, '×'),
+            h('button', { className: 'th-x', title: '关闭（不删除记录）', onClick: () => onClose(panel.id) }, '×'),
           ),
           h('iframe', {
             className: 'th-panel-frame', sandbox: 'allow-scripts', title: panel.title || 'panel',
@@ -950,46 +949,119 @@
         )
       }
 
-      /** 团队看板浮窗：Agent 提交的内容，按 Agent 标签页隔离。 */
+      /** 团队看板浮窗：顶部标签始终含「看板」+全部 Agent；每页左右两区。 */
       function TeamBoardPanel({ t, agents, onClose, refreshKey }) {
         const [panels, setPanels] = useState([])
         const [tab, setTab] = useState('__all__')
+        // 右区展示的记录 id（与左侧列表、筛选分离）；关闭只是隐藏，不删记录。
+        const [shown, setShown] = useState({})
+        // 「看板」页的筛选条件。
+        const [filterAgent, setFilterAgent] = useState('')
+        const [filterRecord, setFilterRecord] = useState('')
+        const [filterTime, setFilterTime] = useState('all') // all / today / 7d / 30d
         const load = useCallback(async () => {
           try { setPanels((await api('/panels')) || []) } catch {}
         }, [])
         useEffect(() => { load(); const id = setInterval(load, 5000); return () => clearInterval(id) }, [load])
         useEffect(() => { load() }, [refreshKey, load])
+
+        const agentById = useMemo(() => Object.fromEntries((agents || []).map((a) => [a.id, a])), [agents])
+        const nameOf = (p) => p.agentName || agentById[p.agentId]?.name || '未知 Agent'
         const byAgent = useMemo(() => {
           const m = new Map()
           for (const p of panels) {
             const k = p.agentId || 'unknown'
-            if (!m.has(k)) m.set(k, { name: p.agentName || '未知 Agent', items: [] })
-            m.get(k).items.push(p)
+            if (!m.has(k)) m.set(k, [])
+            m.get(k).push(p)
           }
           return m
         }, [panels])
-        const tabs = [...byAgent.entries()]
-        const visible = tab === '__all__' ? panels : (byAgent.get(tab)?.items || [])
+
+        // 左区记录列表：看板页=全部（可按 Agent/记录/时间筛选）；Agent 页=该 Agent 的提交。
+        const leftList = useMemo(() => {
+          if (tab !== '__all__') return byAgent.get(tab) || []
+          let list = panels.slice()
+          if (filterAgent) list = list.filter((p) => (p.agentId || 'unknown') === filterAgent)
+          if (filterRecord) {
+            const q = filterRecord.toLowerCase()
+            list = list.filter((p) => String(p.title || '').toLowerCase().includes(q)
+              || String(p.content || '').toLowerCase().includes(q))
+          }
+          if (filterTime !== 'all') {
+            const now = Date.now()
+            const span = filterTime === 'today' ? 86400000 : filterTime === '7d' ? 7 * 86400000 : 30 * 86400000
+            list = list.filter((p) => now - (p.updatedAt || p.createdAt || 0) <= span)
+          }
+          return list.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0))
+        }, [tab, byAgent, panels, filterAgent, filterRecord, filterTime])
+
+        const shownIds = shown[tab] || []
+        const shownPanels = shownIds.map((id) => panels.find((p) => p.id === id)).filter(Boolean)
+        const addToStage = (id) => setShown((s) => {
+          const cur = s[tab] || []
+          return cur.includes(id) ? s : { ...s, [tab]: [...cur, id] }
+        })
+        const closePanel = (id) => setShown((s) => ({ ...s, [tab]: (s[tab] || []).filter((x) => x !== id) }))
         const setLayout = async (id, layout) => {
           try { await api('/panel', { method: 'POST', body: { id, layout } }); load() } catch {}
         }
-        const remove = async (id) => {
-          try { await api('/panel?id=' + encodeURIComponent(id), { method: 'DELETE' }); load() } catch {}
-        }
+
+        const recordItem = (p) => h('button', {
+          key: p.id, className: 'th-board-record', onClick: () => addToStage(p.id),
+          title: t('addToStage'),
+        },
+          h('span', { className: 'th-board-rec-title' }, `${nameOf(p)} · ${p.title || '看板'}`),
+          h('span', { className: 'th-board-rec-time' }, new Date(p.updatedAt || p.createdAt || Date.now()).toLocaleString()),
+          h('span', { className: 'th-board-rec-tpl' }, p.template || 'none'),
+        )
+
+        const leftPane = tab === '__all__'
+          ? h('div', { className: 'th-board-left' },
+              h('div', { className: 'th-filter-bar' },
+                h('select', { className: 'th-input', value: filterAgent, onChange: (e) => setFilterAgent(e.target.value) },
+                  h('option', { value: '' }, t('filterAllAgents')),
+                  (agents || []).map((a) => h('option', { key: a.id, value: a.id }, a.name)),
+                ),
+                h('input', { className: 'th-input', value: filterRecord, onChange: (e) => setFilterRecord(e.target.value), placeholder: t('filterRecord') }),
+                h('select', { className: 'th-input', value: filterTime, onChange: (e) => setFilterTime(e.target.value) },
+                  h('option', { value: 'all' }, t('filterTimeAll')),
+                  h('option', { value: 'today' }, t('filterToday')),
+                  h('option', { value: '7d' }, t('filter7d')),
+                  h('option', { value: '30d' }, t('filter30d')),
+                ),
+              ),
+              h('div', { className: 'th-board-records' },
+                leftList.length ? leftList.map(recordItem) : h('div', { className: 'th-muted' }, t('noPanels')),
+              ),
+            )
+          : h('div', { className: 'th-board-left' },
+              h('div', { className: 'th-board-section-title' }, `${nameOf({ agentId: tab, agentName: agentById[tab]?.name })} · ${t('submissions')}`),
+              h('div', { className: 'th-board-records' },
+                leftList.length ? leftList.map(recordItem) : h('div', { className: 'th-muted' }, t('noPanels')),
+              ),
+            )
+
         return h('div', { className: 'th-board-panel th-board-wide' },
           h('div', { className: 'th-board-head' },
             h('h3', null, t('teamBoard')),
             h('button', { className: 'th-x', onClick: onClose }, '×'),
           ),
           h('div', { className: 'th-board-tabs' },
-            h('button', { className: `th-tab ${tab === '__all__' ? 'on' : ''}`, onClick: () => setTab('__all__') }, t('allAgents')),
-            tabs.map(([id, g]) => h('button', { key: id, className: `th-tab ${tab === id ? 'on' : ''}`, onClick: () => setTab(id) }, `${g.name} (${g.items.length})`)),
+            h('button', { className: `th-tab ${tab === '__all__' ? 'on' : ''}`, onClick: () => setTab('__all__') }, t('boardTab')),
+            (agents || []).map((a) => h('button', {
+              key: a.id, className: `th-tab ${tab === a.id ? 'on' : ''}`, onClick: () => setTab(a.id),
+            }, `${a.icon || '🤖'} ${a.name}`)),
           ),
-          visible.length === 0
-            ? h('div', { className: 'th-muted' }, t('noPanels'))
-            : h('div', { className: 'th-panel-stage' },
-                visible.map((p) => h(PanelCard, { key: p.id, panel: p, onRemove: remove, onLayout: setLayout })),
-              ),
+          h('div', { className: 'th-board-columns' },
+            leftPane,
+            h('div', { className: 'th-board-right' },
+              shownPanels.length
+                ? h('div', { className: 'th-panel-stage' },
+                    shownPanels.map((p) => h(PanelCard, { key: p.id, panel: p, onClose: closePanel, onLayout: setLayout })),
+                  )
+                : h('div', { className: 'th-muted th-board-empty' }, t('stageEmpty')),
+            ),
+          ),
         )
       }
 
@@ -1122,12 +1194,10 @@
         const [boardKey, setBoardKey] = useState(0)
         const loadSettings = useCallback(async () => { try { setPresets((await api('/settings'))?.presets) } catch {} }, [])
         useEffect(() => { loadSettings() }, [loadSettings])
-        const [activity, setActivity] = useState([])
         const [pulses, setPulses] = useState([])
         // 侧栏概览：无绑定工作区时展示缩略图，有绑定则直接进入该工作区画布。
         const [overviewMode, setOverviewMode] = useState(initialOverview)
         const [allBoards, setAllBoards] = useState({})
-        const [showMessages, setShowMessages] = useState(true)
         const userNavigatedRef = useRef(false) // 用户是否手动点过缩略图/返回列表
         const [zoom, setZoom] = useState(props.compact ? 0.6 : 1)
         const showCanvas = !overviewMode
@@ -1165,10 +1235,9 @@
         }, [])
         useEffect(() => { refreshAll() }, [refreshAll])
 
-        // 协作动态监控：board 里的消息/任务发生变化时，把每一条新协作记入动态，
-        // 并给每条「Agent→Agent 沟通」触发一次画布传递动画（这才是完整的消息传递监控）。
+        // 消息传递动画：board 里出现新的 Agent→Agent 沟通时，画一次光点飞行。
         const seenCollabRef = useRef(null) // null=尚未初始化（跳过历史），之后为 id 集合
-        // 切换工作区时重置，避免把新工作区的历史消息当成新协作刷进动态。
+        // 切换工作区时重置，避免把新工作区的历史消息当成新消息触发动画。
         useEffect(() => { seenCollabRef.current = null }, [workspaceId])
         useEffect(() => {
           if (!board) return
@@ -1177,27 +1246,13 @@
             .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))
           const ids = new Set(msgs.map((m) => m.id))
           if (seenCollabRef.current === null) {
-            // 首次加载：只记录已有 id，不把历史消息刷进动态。
             seenCollabRef.current = ids
             return
           }
           const fresh = msgs.filter((m) => !seenCollabRef.current.has(m.id))
           if (!fresh.length) { seenCollabRef.current = ids; return }
           const agents = board.agents || []
-          const nameOf = (id) => {
-            const a = agents.find((x) => x.id === id)
-            return a ? `${a.icon || '🤖'} ${a.name}` : (id === 'agent' ? 'Agent' : (id || '面板'))
-          }
           for (const m of fresh) {
-            const fromName = nameOf(m.from), toName = nameOf(m.to)
-            const kind = (m.text || '').startsWith('【团队任务') ? '派任务' : '消息'
-            setActivity((a) => [{
-              id: 'collab-' + m.id,
-              text: `${escapeHtml(fromName)} → ${escapeHtml(toName)} <b>${kind}</b>：${escapeHtml(String(m.text || '').slice(0, 160))}`,
-              at: new Date(m.createdAt || Date.now()).toLocaleTimeString(),
-            }, ...a].slice(0, 40))
-            // 目标是画布上的 Agent 就画传递动画：from 是画布上的 Agent 则从它出发，
-            // 面板/外部发来的消息从画布左上角飞入——覆盖所有消息传递路径。
             if (agents.some((a) => a.id === m.to)) {
               setPulses((p) => [...p, { id: 'p-' + m.id, from: m.from, to: m.to }])
               setTimeout(() => setPulses((p) => p.filter((x) => x.id !== 'p-' + m.id)), 1400)
@@ -1205,15 +1260,6 @@
           }
           seenCollabRef.current = ids
         }, [board])
-        // 远端审批/提问也进协作动态。
-        useEffect(() => collabBus.on((ev) => {
-          if (ev.kind !== 'notice') return
-          setActivity((a) => [{
-            id: 'notice-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
-            text: `<b>${ev.noticeKind === 'approval' ? '审批请求' : '用户提问'}</b>：${escapeHtml(ev.text)}`,
-            at: new Date().toLocaleTimeString(),
-          }, ...a].slice(0, 40))
-        }), [])
 
         // 侧栏入口（含从会话打开的侧栏画布）一律以缩略图列表为起点；
         // 只有用户点选缩略图才进入具体画布，不再因会话/工作区异步加载而自动跳出列表。
@@ -1261,8 +1307,6 @@
           const el = canvasRef.current
           if (!el) return
           const onWheel = (ev) => {
-            // 协作动态面板自己滚动，不让画布吞掉滚轮。
-            if (ev.target?.closest?.('.th-activity')) return
             ev.preventDefault()
             const rect = el.getBoundingClientRect()
             const mx = ev.clientX - rect.left, my = ev.clientY - rect.top
@@ -1292,7 +1336,6 @@
           const down = (ev) => {
             if (ev.button !== 0) return
             if (ev.target.closest('.th-node')) return // 卡片拖拽交给 onDragStart
-            if (ev.target.closest('.th-activity')) return // 协作动态面板可交互，不触发平移
             drag = { x: ev.clientX, y: ev.clientY, pan: { ...panRef.current } }
             el.classList.add('th-panning')
             setPanning(true)
@@ -1323,9 +1366,8 @@
           setToast(msg)
           setTimeout(() => setToast((cur) => (cur === msg ? '' : cur)), 2600)
         }, [])
-        const log = useCallback((text) => {
-          setActivity((a) => [{ id: Math.random().toString(36).slice(2), text, at: new Date().toLocaleTimeString() }, ...a].slice(0, 40))
-        }, [])
+        // 协作动态面板已移除；保留 log 以兼容各流程调用点，现为无操作。
+        const log = useCallback((_text) => {}, [])
 
         const onDragStart = useCallback((e, agent) => {
           if (e.button !== 0) return
@@ -1610,11 +1652,6 @@
               h('button', { title: '放大', onClick: () => setZoomClamped(zoom + 0.1) }, '+'),
               h('button', { title: '重置', onClick: () => setZoomClamped(1) }, '⟳'),
             ) : null,
-            !overviewMode ? h('button', {
-              className: `th-btn ${showMessages ? 'primary' : ''}`,
-              title: t('toggleMessages') || '显示/隐藏协作动态',
-              onClick: () => setShowMessages((v) => !v),
-            }, showMessages ? (t('hideMessages') || '隐藏动态') : (t('showMessages') || '显示动态')) : null,
             !overviewMode && !props.compact ? h('button', { className: `th-btn ${boardOpen ? 'primary' : ''}`, onClick: () => setBoardOpen((v) => !v) }, t('teamBoard')) : null,
             !overviewMode && !props.compact ? h('button', { className: 'th-btn', onClick: () => { refresh(); refreshRemoved() } }, t('refresh')) : null,
             !overviewMode && !props.compact ? h('button', { className: 'th-btn primary', onClick: () => setForm({}) }, t('newAgent')) : null,
@@ -1665,13 +1702,6 @@
                 })),
               ),
             ),
-            showMessages && activity.length > 0 && h('div', { className: 'th-activity' },
-              h('div', { className: 'th-activity-title' }, t('activity')),
-              activity.map((l) => h('div', { className: 'th-log', key: l.id },
-                h('div', { dangerouslySetInnerHTML: { __html: l.text } }),
-                h('span', { className: 'th-log-time' }, l.at),
-              )),
-            ),
           ),
           h('div', { className: `th-toast ${toast ? 'show' : ''}` }, toast),
           error ? h('div', { className: 'th-toast show', style: { color: 'var(--dsw-alias-state-error-primary)' } }, error) : null,
@@ -1695,6 +1725,8 @@
           presetName: '预设名称', presetContent: '预设内容', unnamedPreset: '未命名预设', empty: '（空）', noPresets: '暂无预设，点「新建预设」添加。',
           presetHintIdentity: 'Agent 的身份设定预设。', presetHintDuties: 'Agent 的职责边界预设。', presetHintSave: '刷新实例时保存进度用的提示词预设。', presetHintRestore: '刷新实例时恢复进度用的提示词预设。',
           noPanels: '暂无看板内容。Agent 可通过 team_hub_submit_panel 工具提交。',
+          boardTab: '看板', submissions: '提交记录', addToStage: '点击添加到展示区', stageEmpty: '从左侧选择记录添加到展示区',
+          filterAllAgents: '全部 Agent', filterRecord: '按记录内容筛选…', filterTimeAll: '全部时间', filterToday: '今天', filter7d: '近 7 天', filter30d: '近 30 天',
           editAgent: '编辑 Agent', icon: '图标', name: '名称', identity: '身份设定',
           duties: '职责边界', newAgentHint: '将在此工作区创建卡片，再点「实例化」建会话', noWorkspace: '未检测到工作区',
           denyTools: '禁用工具（硬约束）', writeFiles: '可写文件（提示约束）', readFiles: '可读文件（提示约束）',
@@ -1707,8 +1739,8 @@
           defaultSavePrompt: '请总结当前进度与待办，写入你的记忆，方便在新会话中恢复。完成后回复“已保存”。',
           defaultRestorePrompt: '请从记忆中恢复之前的进度与待办，继续工作。',
           startRefresh: '开始刷新', refreshing: '正在刷新…',
-          activity: '协作动态', expandCanvas: '切回整个画布',
-          backToList: '画布列表', toggleMessages: '显示/隐藏协作动态', hideMessages: '隐藏动态', showMessages: '显示动态', allWorkspaces: '全部工作区', expandCanvasShort: '全画布',
+          expandCanvas: '切回整个画布',
+          backToList: '画布列表', allWorkspaces: '全部工作区', expandCanvasShort: '全画布',
           canCreateAgent: '允许该 Agent 创建其他 Agent（硬约束）', canCreateAgentHint: '勾选后该 Agent 才可使用 team_hub_create_agent 工具；未勾选将被系统拦截。',
           defaultPermission: '会话默认权限', inheritPermission: '继承宿主默认', defaultPermissionHint: '新建/刷新该 Agent 的会话时，用宿主原生 /permission 命令设为该权限；与输入框权限选项一致。',
           contextLimit: '上下文上限自动刷新 (%)', contextLimitHint: '0 = 不自动刷新。达到该占用百分比且会话空闲时，自动「保存进度→刷新实例→恢复进度」。',
@@ -1723,6 +1755,8 @@
           presetName: 'Preset name', presetContent: 'Preset content', unnamedPreset: 'Untitled preset', empty: '(empty)', noPresets: 'No presets yet. Click "New preset" to add one.',
           presetHintIdentity: 'Identity presets for agents.', presetHintDuties: 'Responsibility presets for agents.', presetHintSave: 'Save-progress prompts used when refreshing an instance.', presetHintRestore: 'Restore-progress prompts used when refreshing an instance.',
           noPanels: 'No panel content yet. Agents can submit via team_hub_submit_panel.',
+          boardTab: 'Board', submissions: 'Submissions', addToStage: 'Click to add to stage', stageEmpty: 'Select a record on the left to display it',
+          filterAllAgents: 'All agents', filterRecord: 'Filter by content…', filterTimeAll: 'All time', filterToday: 'Today', filter7d: 'Last 7 days', filter30d: 'Last 30 days',
           editAgent: 'Edit agent', icon: 'Icon', name: 'Name', identity: 'Identity',
           duties: 'Responsibilities', newAgentHint: 'Card will be created here; click Instantiate to bind a session',
           noWorkspace: 'No workspace detected', denyTools: 'Denied tools (hard)', writeFiles: 'Writable files (prompt)', readFiles: 'Readable files (prompt)',
@@ -1735,8 +1769,8 @@
           defaultSavePrompt: 'Summarize your current progress and TODOs into memory so a new session can resume. Reply "saved" when done.',
           defaultRestorePrompt: 'Resume your previous progress and TODOs from memory, then continue working.',
           startRefresh: 'Start refresh', refreshing: 'Refreshing…',
-          activity: 'Activity', expandCanvas: 'Back to full canvas',
-          backToList: 'Canvas list', toggleMessages: 'Show/hide activity', hideMessages: 'Hide activity', showMessages: 'Show activity', allWorkspaces: 'All workspaces', expandCanvasShort: 'Full canvas',
+          expandCanvas: 'Back to full canvas',
+          backToList: 'Canvas list', allWorkspaces: 'All workspaces', expandCanvasShort: 'Full canvas',
           canCreateAgent: 'Allow this agent to create other agents (hard constraint)', canCreateAgentHint: 'Only when checked can this agent use the team_hub_create_agent tool; otherwise it is blocked by the system.',
           defaultPermission: 'Default session permission', inheritPermission: 'Inherit host default', defaultPermissionHint: 'When instantiating or refreshing this agent, set the session permission via the native /permission command; options match the composer.',
           contextLimit: 'Auto-refresh at context limit (%)', contextLimitHint: '0 = never. When usage reaches this percent and the session is idle, it saves progress, refreshes the instance, and restores progress.',
