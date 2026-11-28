@@ -153,8 +153,8 @@ function createStore() {
       const list = Array.isArray(board.removed) ? board.removed : []
       return workspaceId ? list.filter((a) => a.workspaceId === workspaceId) : list.slice()
     },
-    addMessage({ from, to, text, kind = 'message' }) {
-      const record = { id: randomUUID(), from, to, text: String(text).slice(0, 8000), kind, createdAt: Date.now(), status: 'sent' }
+    addMessage({ from, to, text, kind = 'message', mode = 'queue' }) {
+      const record = { id: randomUUID(), from, to, text: String(text).slice(0, 8000), kind, mode: mode === 'steer' ? 'steer' : 'queue', createdAt: Date.now(), status: 'sent' }
       board.messages.push(record)
       if (board.messages.length > 500) board.messages.splice(0, board.messages.length - 500)
       const target = findAgent(to)
@@ -162,8 +162,8 @@ function createStore() {
       save()
       return record
     },
-    addTask({ from, to, text }) {
-      const task = { id: randomUUID(), from, to, text: String(text).slice(0, 8000), status: 'queued', createdAt: Date.now() }
+    addTask({ from, to, text, mode = 'queue' }) {
+      const task = { id: randomUUID(), from, to, text: String(text).slice(0, 8000), status: 'queued', mode: mode === 'steer' ? 'steer' : 'queue', createdAt: Date.now() }
       board.tasks.push(task)
       if (board.tasks.length > 500) board.tasks.splice(0, board.tasks.length - 500)
       const target = findAgent(to)
@@ -239,13 +239,14 @@ function abortSignal() {
   return c.signal
 }
 
-async function sessionPrompt(ctx, agent, text) {
+async function sessionPrompt(ctx, agent, text, mode = 'queue') {
   const controller = ctx.get('sessionController')
   if (!controller || typeof controller.prompt !== 'function') throw new Error('sessionController 不可用')
+  // mode: 'queue'（排队，followup）/ 'steer'（插话，当前轮下一 step 立即唤醒）。
   const res = await controller.prompt({
     requestId: randomUUID(),
     sessionId: agent.sessionId,
-    mode: 'queue',
+    mode: mode === 'steer' ? 'steer' : 'queue',
     content: [{ type: 'text', text }],
     clientTimeZone: 'Asia/Shanghai',
   }, abortSignal())
@@ -377,7 +378,7 @@ function mountApi(ctx, store) {
             const target = store.findAgent(body.to)
             if (!target?.sessionId) return writeJson(res, { ok: false, error: { message: '目标 Agent 未绑定会话' } }, 400)
             const task = store.addTask(body)
-            try { await sessionPrompt(ctx, target, `【团队任务·来自 ${body.from ?? '面板'}】\n${body.text}\n\n完成后简述结果。`) }
+            try { await sessionPrompt(ctx, target, `【团队任务·来自 ${body.from ?? '面板'}】\n${body.text}\n\n完成后简述结果。`, body.mode) }
             catch (error) { task.status = 'failed'; store.save() }
             return writeJson(res, { ok: true, value: task })
           }
@@ -386,7 +387,7 @@ function mountApi(ctx, store) {
             const target = store.findAgent(body.to)
             if (!target?.sessionId) return writeJson(res, { ok: false, error: { message: '目标 Agent 未绑定会话' } }, 400)
             const message = store.addMessage(body)
-            try { await sessionPrompt(ctx, target, `【团队消息·来自 ${body.from ?? '面板'}】\n${body.text}`) }
+            try { await sessionPrompt(ctx, target, `【团队消息·来自 ${body.from ?? '面板'}】\n${body.text}`, body.mode) }
             catch (error) { message.status = 'failed'; store.save() }
             return writeJson(res, { ok: true, value: message })
           }
@@ -468,11 +469,12 @@ function registerTools(ctx, store) {
     }),
     defineTool({
       name: 'team_hub_send',
-      description: '给另一个 Agent 发送消息或派发任务（两者同一入口）：消息会排队进入目标会话，并在画布上显示两卡片之间的传递动画。可用名称或 id 指定目标。',
+      description: '给另一个 Agent 发送消息或派发任务（两者同一入口）：可指定是「插话」还是「排队」，并在画布上显示两卡片之间的传递动画。可用名称或 id 指定目标。',
       parameters: {
         name: { type: 'string', description: '目标 Agent 的名称或 id（名称支持部分匹配）' },
         agentId: { type: 'string', description: '目标 Agent 的 id（与 name 二选一；都填优先 name）' },
         text: { type: 'string', required: true, description: '消息或任务正文' },
+        mode: { type: 'string', description: "发送方式：'queue'=排队（默认，等当前轮结束再处理）；'steer'=插话（当前轮下一 step 立即唤醒，打断正在生成的回复）。" },
       },
       output: jsonOut,
       async execute(args, exec) {
@@ -482,10 +484,11 @@ function registerTools(ctx, store) {
         // 用调用方的会话解析出真实发送者，画布才能把两个 Agent 连起来。
         const callerSession = exec?.agent?.session?.id
         const caller = callerSession && store.findBySession(callerSession)
-        const record = store.addMessage({ from: caller?.id || 'agent', to: target.id, text: args.text, kind: 'message' })
+        const mode = args.mode === 'steer' ? 'steer' : 'queue'
+        const record = store.addMessage({ from: caller?.id || 'agent', to: target.id, text: args.text, kind: 'message', mode })
         try {
-          await sessionPrompt(ctx, target, `【团队消息·来自 ${caller?.name || '团队'}】\n${args.text}`)
-          return `已发送消息给 ${target.name}，记录 ${record.id}。`
+          await sessionPrompt(ctx, target, `【团队消息·来自 ${caller?.name || '团队'}】\n${args.text}`, mode)
+          return `已以「${mode === 'steer' ? '插话' : '排队'}」方式发送消息给 ${target.name}，记录 ${record.id}。`
         } catch (error) { record.status = 'failed'; store.save(); return `发送失败: ${error?.message}` }
       },
     }),

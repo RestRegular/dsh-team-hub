@@ -355,6 +355,10 @@
 .th-composer .th-send { width:38px; height:38px; border-radius:50%; border:0; background:var(--dsw-alias-button-primary-fill); color:var(--dsw-alias-bg-base); cursor:pointer; font-size:15px; flex:0 0 auto; transition:transform .16s ease, opacity .16s ease; }
 .th-composer .th-send:hover { transform:scale(1.06); }
 .th-composer .th-send:disabled { opacity:.4; cursor:not-allowed; }
+.th-send-modes { display:flex; gap:8px; }
+.th-send-mode { flex:1 1 0; appearance:none; border:1px solid var(--dsw-alias-border-l2); background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-secondary); border-radius:8px; padding:7px 10px; font-size:12px; cursor:pointer; transition:all .16s ease; }
+.th-send-mode:hover { border-color:var(--dsw-alias-brand-primary); }
+.th-send-mode.on { color:var(--dsw-alias-brand-primary); border-color:var(--dsw-alias-brand-primary); background:color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, var(--dsw-alias-bg-layer-2)); font-weight:600; }
 .th-activity { position:absolute; right:14px; top:14px; width:272px; max-height:calc(100% - 28px); overflow:auto; background:var(--dsw-alias-bg-layer-1); border:1px solid var(--dsw-alias-border-l1); border-radius:14px; padding:12px; font-size:12px; z-index:4; box-shadow:0 8px 28px rgba(0,0,0,.16); display:flex; flex-direction:column; gap:8px; }
 .th-activity-title { display:flex; align-items:center; gap:7px; font-size:12px; font-weight:700; color:var(--dsw-alias-label-primary); padding:2px 2px 9px; border-bottom:1px solid var(--dsw-alias-border-l1); }
 .th-activity-title::before { content:''; width:7px; height:7px; border-radius:50%; background:var(--dsw-alias-brand-primary); box-shadow:0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, transparent); }
@@ -581,20 +585,33 @@
         )
       }
 
-      /** 发消息弹窗：单个入口（派任务/消息合并），宿主原版 composer 无公开复用 API，做等价输入框。 */
+      /** 发消息弹窗：单个入口（派任务/消息合并），可选「插话 / 排队」两种投递方式。 */
       function Composer({ agent, t, onClose, onSend }) {
         const [text, setText] = useState('')
+        const [mode, setMode] = useState('queue')
+        const submit = () => { if (text.trim()) onSend(text.trim(), mode) }
         return h('div', { className: 'th-overlay', onPointerDown: (e) => { if (e.target === e.currentTarget) onClose() } },
           h('div', { className: 'th-modal' },
             h('h3', null, `${t('sendMessage')} · ${agent.name}`),
-            h('div', { className: 'th-composer', style: { border: 0, padding: 0 } },
+            h('div', { className: 'th-hint', style: { margin: '0 0 10px' } }, t('sendModeHint')),
+            h('div', { className: 'th-send-modes' },
+              h('button', {
+                className: `th-send-mode ${mode === 'queue' ? 'on' : ''}`,
+                onClick: () => setMode('queue'),
+              }, t('sendQueue')),
+              h('button', {
+                className: `th-send-mode ${mode === 'steer' ? 'on' : ''}`,
+                onClick: () => setMode('steer'),
+              }, t('sendSteer')),
+            ),
+            h('div', { className: 'th-composer', style: { border: 0, padding: '10px 0 0' } },
               h('textarea', {
                 className: 'th-cinput', autoFocus: true, value: text,
                 onChange: (e) => setText(e.target.value),
-                onKeyDown: (e) => { if (e.key === 'Enter' && !e.shiftKey && text.trim()) { e.preventDefault(); onSend(text.trim()) } },
+                onKeyDown: (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit() } },
                 placeholder: '写一条消息或任务…',
               }),
-              h('button', { className: 'th-send', disabled: !text.trim(), onClick: () => onSend(text.trim()) }, '➤'),
+              h('button', { className: 'th-send', disabled: !text.trim(), onClick: submit }, '➤'),
             ),
             h('div', { className: 'th-modal-foot' }, h('button', { className: 'th-btn', onClick: onClose }, t('cancel'))),
           ),
@@ -1134,7 +1151,7 @@
           } catch (e) { notify(`实例化失败: ${e.message}`) }
         }
 
-        /** 刷新实例：旧会话发保存进度→等其跑完→归档→建新会话→发恢复进度→重绑。 */
+        /** 刷新实例：旧会话发保存进度→等其跑完→归档→建新会话→重发设定→发恢复进度→重绑。 */
         const runRefresh = async (agent, { saveText, restoreText }) => {
           if (!agent?.sessionId) { notify('该 Agent 还未实例化'); setRefreshing(null); return }
           setRefreshBusy(true)
@@ -1166,10 +1183,16 @@
             if (!ws) throw new Error('未绑定工作区')
             const newSid = await ctx.sessions.create({ workspaceId: ws })
             notify('新会话已创建，正在恢复进度…')
-            // 5) 新会话发恢复进度提示词
-            trace('发送恢复进度提示词')
+            // 5) 新会话先重发 Agent 设定与职责边界（与「实例化」一致），再发恢复进度提示词。
+            //    必须重发：宿主侧 agent/created 软注入按 sessionId 找卡片，此时卡片还绑着旧会话，
+            //    不会命中，所以设定只能靠这里显式发送，否则新会话的 Agent 不知道自己是谁、该做什么。
             await ctx.sessions.using(newSid, { source: 'teamHub' }, async (ref) => {
               await ref.ready
+              trace('重新发送 Agent 设定与职责边界')
+              const initRes = await ref.binding.session.prompt(
+                [{ type: 'text', text: initText(agent) }], 'queue', undefined, crypto.randomUUID())
+              if (initRes && initRes.ok === false) throw new Error(initRes.error?.message || '重新发送设定失败')
+              trace('发送恢复进度提示词')
               const msgs = [{ type: 'text', text: restoreText?.trim() || t('defaultRestorePrompt') }]
               const res = await ref.binding.session.prompt(msgs, 'queue', undefined, crypto.randomUUID())
               if (res && res.ok === false) throw new Error(res.error?.message || '恢复提示词发送失败')
@@ -1237,13 +1260,13 @@
           } catch (e) { notify(`移除失败: ${e.message}`) }
         }
 
-        const sendMessage = async (agent, text) => {
+        const sendMessage = async (agent, text, mode = 'queue') => {
           setComposer(null)
           try {
-            await api('/message', { method: 'POST', body: { from: 'panel', to: agent.id, text } })
+            await api('/message', { method: 'POST', body: { from: 'panel', to: agent.id, text, mode } })
             // 动画与动态由 board 消息监控统一触发，避免重复。
-            log(`发消息 → <b>${agent.name}</b>`)
-            notify('消息已送达')
+            log(`以「${mode === 'steer' ? '插话' : '排队'}」方式发消息 → <b>${agent.name}</b>`)
+            notify(`消息已${mode === 'steer' ? '插话' : '排队'}送达`)
             await refresh()
           } catch (e) { notify(`失败: ${e.message}`) }
         }
@@ -1376,7 +1399,7 @@
           h('div', { className: `th-toast ${toast ? 'show' : ''}` }, toast),
           error ? h('div', { className: 'th-toast show', style: { color: 'var(--dsw-alias-state-error-primary)' } }, error) : null,
           form !== null ? h(AgentForm, { agent: form.id ? form : null, t, lang, catalog: permissionCatalog, workspaceTitle, onClose: () => setForm(null), onSave: saveAgent }) : null,
-          composer ? h(Composer, { agent: composer.agent, t, onClose: () => setComposer(null), onSend: (text) => sendMessage(composer.agent, text) }) : null,
+          composer ? h(Composer, { agent: composer.agent, t, onClose: () => setComposer(null), onSend: (text, mode) => sendMessage(composer.agent, text, mode) }) : null,
           refreshing ? h(RefreshModal, { agent: refreshing, t, busy: refreshBusy, onClose: () => setRefreshing(null), onRun: (p) => runRefresh(refreshing, p) }) : null,
           boardOpen ? h(TeamBoardPanel, { t, agents, refreshKey: boardKey, onClose: () => setBoardOpen(false), onLogs: (ag) => { setBoardOpen(false); setLogAgent(ag) } }) : null,
           logAgent !== undefined ? h(ToolLogPanel, { t, agent: logAgent, onClose: () => setLogAgent(undefined) }) : null,
@@ -1393,9 +1416,11 @@
           duties: '职责边界', newAgentHint: '将在此工作区创建卡片，再点「实例化」建会话', noWorkspace: '未检测到工作区',
           denyTools: '禁用工具（硬约束）', writeFiles: '可写文件（提示约束）', readFiles: '可读文件（提示约束）',
           cancel: '取消', save: '保存', sendMessage: '发消息 / 派任务',
+          sendModeHint: '选择投递方式：「排队」等对方当前这轮跑完再处理；「插话」立即打断并插入当前轮下一步。',
+          sendQueue: '排队发送', sendSteer: '插话发送',
           teamBoard: '团队看板', publicTasks: '公开团队任务', taskTitle: '任务标题', taskDetail: '任务详情',
           noTasks: '暂无公开任务', cycleStatus: '点击切换状态', toolLogs: '工具调用日志', allAgents: '全部 Agent', noLogs: '暂无工具调用日志',
-          refreshInstance: '刷新实例', refreshHint: '旧会话先按「保存进度提示词」收尾，等运行结束后自动归档，再在新会话发送「恢复进度提示词」。',
+          refreshInstance: '刷新实例', refreshHint: '旧会话先按「保存进度提示词」收尾，等运行结束后自动归档；新会话会重新发送 Agent 的设定与职责边界，再发送「恢复进度提示词」。',
           savePrompt: '保存进度提示词', restorePrompt: '恢复进度提示词',
           defaultSavePrompt: '请总结当前进度与待办，写入你的记忆，方便在新会话中恢复。完成后回复“已保存”。',
           defaultRestorePrompt: '请从记忆中恢复之前的进度与待办，继续工作。',
@@ -1414,9 +1439,11 @@
           duties: 'Responsibilities', newAgentHint: 'Card will be created here; click Instantiate to bind a session',
           noWorkspace: 'No workspace detected', denyTools: 'Denied tools (hard)', writeFiles: 'Writable files (prompt)', readFiles: 'Readable files (prompt)',
           cancel: 'Cancel', save: 'Save', sendMessage: 'Send message / task',
+          sendModeHint: 'Choose delivery: "Queue" waits until the current turn finishes; "Interject" cuts in at the next step of the current turn.',
+          sendQueue: 'Queue', sendSteer: 'Interject',
           teamBoard: 'Team board', publicTasks: 'Public team tasks', taskTitle: 'Task title', taskDetail: 'Task detail',
           noTasks: 'No public tasks', cycleStatus: 'Click to cycle status', toolLogs: 'Tool call logs', allAgents: 'All agents', noLogs: 'No tool call logs',
-          refreshInstance: 'Refresh instance', refreshHint: 'The old session wraps up with the save-progress prompt, then is archived; a new session receives the restore-progress prompt.',
+          refreshInstance: 'Refresh instance', refreshHint: 'The old session wraps up with the save-progress prompt, then is archived; the new session re-sends the agent identity and responsibilities, then receives the restore-progress prompt.',
           savePrompt: 'Save-progress prompt', restorePrompt: 'Restore-progress prompt',
           defaultSavePrompt: 'Summarize your current progress and TODOs into memory so a new session can resume. Reply "saved" when done.',
           defaultRestorePrompt: 'Resume your previous progress and TODOs from memory, then continue working.',
