@@ -494,6 +494,11 @@ const jsonOut = { schema: { type: 'string' }, render: (_args, value) => textOut(
 const agentLine = (a) => `${a.name}${a.sessionId ? ` (${a.sessionId})` : ''}${a.status ? ` [${a.status}]` : ''}`
 
 function registerTools(ctx, store) {
+  /** 只从调用会话解析身份；未绑定 Agent 的会话不是团队成员，返回 undefined。 */
+  const boundCaller = (exec) => {
+    const sessionId = exec?.agent?.session?.id
+    return sessionId ? store.findBySession(sessionId) : undefined
+  }
   /** 按 id 或名称解析 Agent（名称支持精确与包含匹配，方便 Agent 之间用名字互找）。 */
   const resolveAgent = (ref) => {
     if (!ref) return undefined
@@ -528,7 +533,7 @@ function registerTools(ctx, store) {
     }),
     defineTool({
       name: 'team_hub_send',
-      description: '给另一个 Agent 发送消息或派发任务（两者同一入口）：必须显式选择「插话」或「排队」发送，并在画布上显示两卡片之间的传递动画。可用名称或 id 指定目标。',
+      description: '给另一个 Agent 发送消息或派发任务（两者同一入口）：必须显式选择「插话」或「排队」发送，并在画布上显示两卡片之间的传递动画。发送方为本会话绑定的 Agent，目标用名称或 id 指定。',
       parameters: {
         name: { type: 'string', description: '目标 Agent 的名称或 id（名称支持部分匹配）' },
         agentId: { type: 'string', description: '目标 Agent 的 id（与 name 二选一；都填优先 name）' },
@@ -542,16 +547,16 @@ function registerTools(ctx, store) {
       },
       output: jsonOut,
       async execute(args, exec) {
+        // 发送方身份只从调用会话解析：不是团队成员就没有身份，禁止冒充。
+        const caller = boundCaller(exec)
+        if (!caller) return '当前会话未绑定团队 Agent，不是团队成员，不能发送消息。'
         const target = resolveAgent(args.name || args.agentId)
         if (!target) return `未找到 Agent: ${args.name || args.agentId}`
         if (!target.sessionId) return `Agent ${target.name} 还未实例化，无法接收消息`
-        // 用调用方的会话解析出真实发送者，画布才能把两个 Agent 连起来。
-        const callerSession = exec?.agent?.session?.id
-        const caller = callerSession && store.findBySession(callerSession)
         const mode = args.mode === 'steer' ? 'steer' : 'queue'
-        const record = store.addMessage({ from: caller?.id || 'agent', to: target.id, text: args.text, kind: 'message', mode })
+        const record = store.addMessage({ from: caller.id, to: target.id, text: args.text, kind: 'message', mode })
         try {
-          await sessionPrompt(ctx, target, `【团队消息·来自 ${caller?.name || '团队'}】\n${args.text}`, mode)
+          await sessionPrompt(ctx, target, `【团队消息·来自 ${caller.name}】\n${args.text}`, mode)
           return `已以「${mode === 'steer' ? '插话' : '排队'}」方式发送消息给 ${target.name}，记录 ${record.id}。`
         } catch (error) { record.status = 'failed'; store.save(); return `发送失败: ${error?.message}` }
       },
@@ -591,22 +596,21 @@ function registerTools(ctx, store) {
       },
       output: jsonOut,
       async execute(args, exec) {
-        const callerSession = exec?.agent?.session?.id
-        const caller = callerSession && store.findBySession(callerSession)
-        // 只有被显式授权 canCreateAgent 的 Agent 才能创建其它 Agent；面板/无会话调用视为人类操作，放行。
-        if (caller && caller.permissions?.canCreateAgent !== true) {
+        // 身份只从调用会话解析；未绑定 Agent 不是团队成员，不能创建 Agent。
+        const caller = boundCaller(exec)
+        if (!caller) return '当前会话未绑定团队 Agent，不是团队成员，不能创建 Agent。'
+        if (caller.permissions?.canCreateAgent !== true) {
           return `权限不足：Agent「${caller.name}」未被授权创建 Agent。请在卡片「编辑 → 高级设定」里勾选「允许该 Agent 创建其他 Agent」。`
         }
-        const agent = store.upsertAgent({ ...args, workspaceId: args.workspaceId ?? caller?.workspaceId ?? null })
+        const agent = store.upsertAgent({ ...args, workspaceId: args.workspaceId ?? caller.workspaceId ?? null })
         return `已创建 Agent ${agent.name}，id=${agent.id}。可再绑定会话或在面板里操作。`
       },
     }),
     defineTool({
       name: 'team_hub_submit_panel',
-      description: 'Agent 提交或更新看板内容：把数据/正文或自写渲染代码提交到团队看板，前端按 contentType 自动美化渲染。带 id 时更新自己已提交的那条记录。',
+      description: '以本会话绑定的 Agent 身份提交或更新看板内容：把数据/正文或自写渲染代码提交到团队看板，前端按 contentType 自动美化渲染。带 id 时更新自己已提交的那条记录。',
       parameters: {
         id: { type: 'string', description: '要更新的看板记录 id（可选）。提供时更新该记录，仅允许更新属于自己的记录；省略则新建。' },
-        name: { type: 'string', description: 'Agent 名称或 id（可选，默认用调用方）' },
         title: { type: 'string', description: '标签页标题（可选，缺省用 Agent 名称）' },
         template: {
           type: 'string',
@@ -633,11 +637,9 @@ function registerTools(ctx, store) {
       },
       output: jsonOut,
       async execute(args, exec) {
-        // 跟 team_hub_send 一样，优先用调用方会话解析真实 Agent；非画布 Agent 可用 name 指定。
-        const callerSession = exec?.agent?.session?.id
-        const caller = callerSession && store.findBySession(callerSession)
-        const resolved = resolveAgent(args.name) || caller
-        if (!resolved) return '未找到目标 Agent：请确认 name 是否正确，或由画布 Agent 直接调用（无需 name）。'
+        // 身份只从调用会话解析；未绑定 Agent 不是团队成员，不能冒充他人提交。
+        const resolved = boundCaller(exec)
+        if (!resolved) return '当前会话未绑定团队 Agent，不是团队成员，不能提交看板内容。'
         // 带 id 时更新：只允许更新属于自己的记录，避免 Agent 篡改他人看板。
         if (args.id) {
           const existing = store.findPanel(args.id)
@@ -685,7 +687,13 @@ function registerTools(ctx, store) {
     const toolsService = svcCtx.get('tools')
     if (!toolsService?.register) return
     svcCtx.effect(() => {
-      const disposers = logged.map((tool) => toolsService.register(tool))
+      // when：步骤准备时对非团队成员完全隐藏工具（从声明与派发中都排除），
+      // 而不是等执行时才拒绝——未绑定 Agent 的会话根本看不到 team_hub_* 工具。
+      const when = (activationCtx) => {
+        const sessionId = activationCtx?.agent?.session?.id
+        return !!(sessionId && store.findBySession(sessionId))
+      }
+      const disposers = logged.map((tool) => toolsService.register(tool, { when }))
       return () => disposers.forEach((d) => d?.())
     })
   })
@@ -700,9 +708,14 @@ function registerPolicies(ctx, store) {
     if (!tools?.guard) return
     svcCtx.effect(() => tools.guard((execution) => {
       try {
+        const name = execution?.name ?? execution?.tool?.name ?? execution?.call?.name
         const sessionId = execution?.agent?.session?.id
         const agent = sessionId && store.findBySession(sessionId)
-        const name = execution?.name ?? execution?.tool?.name ?? execution?.call?.name
+        // 团队中枢工具只对画布上已绑定的 Agent 开放：
+        // 未绑定 Agent 的会话不是团队成员，一律拒绝——既不能冒充身份，也不能跨团队调用。
+        if (typeof name === 'string' && name.startsWith('team_hub_') && !agent) {
+          return { reason: '当前会话未绑定团队 Agent，不是团队成员，不能使用团队中枢工具' }
+        }
         if (agent?.permissions?.denyTools?.includes(name)) {
           return { reason: `团队权限策略禁止 Agent「${agent.name}」使用工具 ${name}` }
         }

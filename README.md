@@ -14,7 +14,7 @@ DSH 团队中枢：无限画布式 Agent 协作看板。
 - 设置（全局）：首页/画布/看板都能点「⚙ 设置」切到**独立设置页**（非弹窗）；目前只有「预设」一个标签页，四类预设在其中分组展示，**改动即自动保存**（无需手动点保存）；Agent 编辑框带预设下拉（选中填入输入框，改动后切「自定义」），高级设定按基本/进度/权限/会话分类拆标签页。
 - 看板记录项有「⋯」菜单：复制内容（完整内容到剪贴板）、删除记录。
 - 首页缩略图里每个 Agent 是一张小卡片，图标在上、名称在下居中，字体/图标较小且超长省略，不溢出卡片。
-- 工具层：`team_hub_list_agents` / `find_agent` / `send`（`mode` 必选：插话 steer / 排队 queue）/ `status` / `reply` / `create_agent` / `submit_panel`。
+- 工具层：`team_hub_list_agents` / `find_agent` / `send`（`mode` 必选：插话 steer / 排队 queue）/ `status` / `reply` / `create_agent` / `submit_panel`。工具只对绑定到画布 Agent 的会话开放，一律以会话绑定的 Agent 身份执行，不能冒充他人或跨团队提交。
 - 状态、面板内容与预设持久化于 `~/.dsh/team-hub/board.json`。
 
 详见 [docs/DETAIL.md](docs/DETAIL.md)。

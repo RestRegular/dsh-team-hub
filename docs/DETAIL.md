@@ -41,13 +41,15 @@
 
 ## 给 Agent 的工具
 
+**身份与权限**：团队中枢工具只对「会话已绑定到画布上某个 Agent」的成员开放；未绑定 Agent 的会话不是团队成员，`tools.guard()` 会硬拦截所有 `team_hub_*` 工具。工具一律以**调用会话绑定的 Agent 身份**执行，不能通过参数指定或冒充其它 Agent，也不能跨团队提交。
+
 - `team_hub_list_agents`：列出全部 Agent。
 - `team_hub_find_agent`：按名称或 id 查找某个 Agent。
 - `team_hub_send`：给另一个 Agent 发消息 / 派任务；参数 `mode` 为必选枚举：`queue`（排队）或 `steer`（插话）。
 - `team_hub_status`：查会话状态。
 - `team_hub_reply`：读最近回复。
 - `team_hub_create_agent`：新建卡片。
-- `team_hub_submit_panel`：提交或**更新**看板内容。参数：`content`（必填）、`contentType`（内容类型，默认 `plaintext`）、`template`（`none`/`status`/`metrics`/`progress`/`custom`）、`renderCode`（custom 模板时 Agent 自写的渲染代码）、`title`（标签页标题）、`layout`（`{x,y,width,height}` 位置尺寸）、`name`（可选目标 Agent）、`id`（可选，更新已有记录，仅能更新属于自己的记录）。
+- `team_hub_submit_panel`：以本会话绑定的 Agent 身份提交或**更新**看板内容。参数：`content`（必填）、`contentType`（内容类型，默认 `plaintext`）、`template`（`none`/`status`/`metrics`/`progress`/`custom`）、`renderCode`（custom 模板时 Agent 自写的渲染代码）、`title`（标签页标题）、`layout`（`{x,y,width,height}` 位置尺寸）、`id`（可选，更新已有记录，仅能更新属于自己的记录）。**没有 name 参数**——身份由会话绑定决定，无法冒充他人。
   - `contentType` 支持 6 种，看板自动美化渲染：`plaintext`（纯文本，带强调线的段落）、`markdown`（自动渲染标题/粗斜体/代码/引用/列表/表格）、`html`（原生 HTML）、`csv`（表格）、`list`（编号列表）、`json`（语法着色的 JSON）。
 - 每次本插件工具调用都会自动记入工具日志，可在 Agent 卡片的「工具日志」入口查看。
 
