@@ -1,6 +1,6 @@
 {
   "name": "@restregular/dsh-team-hub",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "description": "DSH 团队中枢：画布式 Agent 协作看板，支持跨会话派发任务、消息传递与权限边界管理。",
   "icon": "./icon.svg",
   "type": "module",
@@ -29,7 +29,8 @@
       "inject": [
         "@deepseek-ai/dsh-client-ui-slots",
         "@deepseek-ai/dsh-api-session-controller",
-        "@deepseek-ai/dsh-api-workspace-controller"
+        "@deepseek-ai/dsh-api-workspace-controller",
+        "@deepseek-ai/dsh-permission-presets"
       ]
     }
   },

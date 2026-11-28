@@ -75,6 +75,20 @@
         return p.join('\n')
       }
 
+      /** 用宿主原生 /permission 命令设置会话权限（与输入框权限组件同一个写入路径）。 */
+      async function applySessionPermission(ctx, sessionId, preset) {
+        if (!preset || !sessionId) return
+        const ref = ctx.sessions.retain(sessionId, { source: 'teamHub' })
+        try {
+          await ref.ready
+          const live = ref.binding?.session
+          if (!live || typeof live.command !== 'function') return
+          const res = await live.command(`/permission ${preset}`)
+          if (res && res.ok === false) throw new Error(res.error?.message || '设置权限失败')
+          if (res && res.value && res.value.matched === false) throw new Error('宿主没有 /permission 命令')
+        } finally { ref.release?.() }
+      }
+
       /* -------------------------------------------------------- 事件解析 */
       function contentText(content) {
         if (!Array.isArray(content)) return ''
@@ -142,6 +156,31 @@
           return () => { disposed = true; off?.(); ref?.release?.() }
         }, [ctx, sessionId])
         return feed
+      }
+
+      // 权限预设目录与原生输入框用同一个来源（remote.permissionPresets.catalog），
+      // 保证选择器里的选项/标签与宿主 /permission 完全一致。
+      const PERMISSION_LABELS = {
+        zh: { 'read-only': '仅可查看', 'workspace-write': '工作区内修改', 'danger-full-access': '完全权限', auto: '自动审查', custom: '自定义' },
+        en: { 'read-only': 'Read Only', 'workspace-write': 'Workspace Write', 'danger-full-access': 'Full access', auto: 'Auto review', custom: 'Custom' },
+      }
+      function permissionLabel(option, lang) {
+        return (PERMISSION_LABELS[lang] || {})[option.value] || option.name || option.value
+      }
+      function usePermissionCatalog(ctx) {
+        const [catalog, setCatalog] = useState(null)
+        useEffect(() => {
+          let alive = true
+          const load = async () => {
+            try {
+              const r = await ctx?.remote?.permissionPresets?.catalog?.()
+              if (alive && r && r.ok !== false) setCatalog((r.value ?? r) || null)
+            } catch (err) { console.warn('[team-hub] permission catalog failed:', err?.message) }
+          }
+          load()
+          return () => { alive = false }
+        }, [ctx])
+        return catalog
       }
 
       function useRemoteNotices(ctx) {
@@ -214,8 +253,10 @@
 .th-thumb-title { display:flex; align-items:center; gap:6px; font-size:12px; font-weight:650; margin-bottom:8px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .th-thumb-title svg { flex:0 0 auto; color:var(--dsw-alias-brand-primary); }
 .th-thumb-canvas { position:relative; display:block; width:100%; height:92px; border-radius:8px; overflow:hidden; background-color:var(--dsw-alias-bg-base); background-image:linear-gradient(to right, var(--dsw-alias-border-l1) 1px, transparent 1px), linear-gradient(to bottom, var(--dsw-alias-border-l1) 1px, transparent 1px); background-size:12px 12px; border:1px solid var(--dsw-alias-border-l1); }
-.th-thumb-dot { position:absolute; border-radius:3px; background:var(--dsw-alias-brand-primary); opacity:.75; min-width:5px; min-height:5px; }
-.th-thumb-line { stroke:var(--dsw-alias-brand-primary); stroke-width:1; opacity:.4; }
+.th-thumb-svg { position:absolute; inset:0; width:100%; height:100%; }
+.th-thumb-rect { fill:var(--dsw-alias-bg-layer-1); stroke:var(--dsw-alias-border-l2); stroke-width:3; }
+.th-thumb-avatar { fill:color-mix(in srgb, var(--dsw-alias-brand-primary) 30%, var(--dsw-alias-bg-layer-2)); }
+.th-thumb-label { fill:var(--dsw-alias-label-primary); font-size:22px; font-family:inherit; }
 .th-thumb-meta { font-size:10px; color:var(--dsw-alias-label-secondary); margin-top:7px; }
 .th-thumb-empty { display:flex; align-items:center; justify-content:center; height:100%; font-size:11px; color:var(--dsw-alias-label-secondary); opacity:.7; }
 .th-bar { display:flex; align-items:center; gap:10px; padding:10px 16px; border-bottom:1px solid var(--dsw-alias-border-l1); background:var(--dsw-alias-bg-layer-1); flex:0 0 auto; z-index:5; flex-wrap:wrap; }
@@ -461,8 +502,8 @@
         )
       }
 
-      function AgentForm({ agent, t, workspaceTitle, onClose, onSave }) {
-        const [form, setForm] = useState(agent || { icon: '🤖', name: '', identity: '', duties: '', permissions: { denyTools: '', writeFiles: '', readFiles: '', canCreateAgent: false } })
+      function AgentForm({ agent, t, lang, catalog, workspaceTitle, onClose, onSave }) {
+        const [form, setForm] = useState(agent || { icon: '🤖', name: '', identity: '', duties: '', permissions: { denyTools: '', writeFiles: '', readFiles: '', canCreateAgent: false }, defaultPermission: '', contextLimit: 0 })
         const [tab, setTab] = useState('basic')
         const set = (k, v) => setForm((f) => ({ ...f, [k]: v }))
         const setPerm = (k, v) => setForm((f) => ({ ...f, permissions: { ...f.permissions, [k]: v } }))
@@ -493,6 +534,22 @@
                     !agent && h('div', { className: 'th-bind' }, '🔗 ', t('newAgentHint'), '：', workspaceTitle || t('noWorkspace')),
                     field(t('savePrompt'), h('textarea', { className: 'th-textarea th-sm', value: form.savePrompt || '', onChange: (e) => set('savePrompt', e.target.value), placeholder: t('defaultSavePrompt') })),
                     field(t('restorePrompt'), h('textarea', { className: 'th-textarea th-sm', value: form.restorePrompt || '', onChange: (e) => set('restorePrompt', e.target.value), placeholder: t('defaultRestorePrompt') })),
+                    field(t('defaultPermission'), h('select', {
+                      className: 'th-input',
+                      value: form.defaultPermission || '',
+                      onChange: (e) => set('defaultPermission', e.target.value),
+                    },
+                      h('option', { value: '' }, t('inheritPermission')),
+                      (catalog?.options || []).map((o) => h('option', { key: o.value, value: o.value }, permissionLabel(o, lang))),
+                    )),
+                    h('div', { className: 'th-hint' }, t('defaultPermissionHint')),
+                    field(t('contextLimit'), h('input', {
+                      className: 'th-input', type: 'number', min: 0, max: 100, step: 5,
+                      value: form.contextLimit || 0,
+                      onChange: (e) => set('contextLimit', Math.max(0, Math.min(100, Number(e.target.value) || 0))),
+                      placeholder: '0',
+                    })),
+                    h('div', { className: 'th-hint' }, t('contextLimitHint')),
                     field(t('denyTools'), h('textarea', { className: 'th-textarea th-xs', value: form.permissions.denyTools || '', onChange: (e) => setPerm('denyTools', e.target.value), placeholder: '每行一个工具名，如 bash / pwsh（硬约束）' })),
                     h('div', { className: 'th-form-row' },
                       field(t('writeFiles'), h('textarea', { className: 'th-textarea th-xs', value: form.permissions.writeFiles || '', onChange: (e) => setPerm('writeFiles', e.target.value), placeholder: '每行一个可写路径（提示约束）' })),
@@ -674,7 +731,7 @@
         return h(TeamHubPage, { ...props, compact: true })
       }
 
-      /** 工作区画布缩略图：只列出实际有卡片的工作区，画出卡片点位与连线的微缩图。 */
+      /** 工作区画布缩略图：只列出实际有卡片的工作区；缩略图 = 实际画布的等比例卡片微缩图（只有卡片，不画连线）。 */
       function ThumbnailGrid({ workspaces, allBoards, currentId, onPick }) {
         const agentsAll = allBoards?.agents || []
         // 只保留确实放了卡片的工作区；空工作区不出现在概览里。
@@ -682,15 +739,27 @@
         if (withCards.length === 0) {
           return h('div', { className: 'th-thumbs' }, h('div', { className: 'th-muted' }, '暂无含 Agent 卡片的画布'))
         }
+        // SVG viewBox = 全部卡片的包围盒，等比缩放自适应容器，忠实反映真实布局（只有卡片，无连线）。
+        const BW = 236, BH = 168, PAD = 12
+        const thumbSvg = (agents) => {
+          const xs = agents.map((a) => a.x || 0), ys = agents.map((a) => a.y || 0)
+          const minX = Math.min(...xs) - PAD, minY = Math.min(...ys) - PAD
+          const maxX = Math.max(...xs) + BW + PAD, maxY = Math.max(...ys) + BH + PAD
+          return h('svg', {
+            className: 'th-thumb-svg',
+            viewBox: `${minX} ${minY} ${Math.max(maxX - minX, 1)} ${Math.max(maxY - minY, 1)}`,
+            preserveAspectRatio: 'xMidYMid meet',
+          }, agents.map((a) => h('g', { key: a.id },
+            h('rect', {
+              className: 'th-thumb-rect', x: a.x || 0, y: a.y || 0, width: BW, height: BH, rx: 12,
+            }),
+            h('circle', { className: 'th-thumb-avatar', cx: (a.x || 0) + 26, cy: (a.y || 0) + 28, r: 16 }),
+            h('text', { className: 'th-thumb-label', x: (a.x || 0) + 50, y: (a.y || 0) + 33 }, (a.name || 'Agent').slice(0, 12)),
+          )))
+        }
         return h('div', { className: 'th-thumbs' },
           withCards.map((ws) => {
             const agents = (allBoards?.agents || []).filter((a) => a.workspaceId === ws.workspaceId)
-            const ids = new Set(agents.map((a) => a.id))
-            const links = (allBoards?.messages || []).filter((m) => ids.has(m.from) && ids.has(m.to))
-            const pos = (a) => ({
-              x: Math.max(6, Math.min(94, 10 + ((a.x || 0) % 260) / 260 * 80)),
-              y: Math.max(6, Math.min(94, 10 + ((a.y || 0) % 200) / 200 * 80)),
-            })
             return h('button', {
               className: `th-thumb ${currentId === ws.workspaceId ? 'on' : ''}`,
               key: ws.workspaceId,
@@ -706,21 +775,7 @@
               h('div', { className: 'th-thumb-canvas' },
                 agents.length === 0
                   ? h('div', { className: 'th-thumb-empty' }, '空画布')
-                  : [
-                      h('svg', { key: 'lines', style: { position: 'absolute', inset: 0, width: '100%', height: '100%' } },
-                        links.map((m, i) => {
-                          const a = agents.find((x) => x.id === m.from), b = agents.find((x) => x.id === m.to)
-                          if (!a || !b) return null
-                          const pa = pos(a), pb = pos(b)
-                          return h('line', { key: i, className: 'th-thumb-line', x1: `${pa.x}%`, y1: `${pa.y}%`, x2: `${pb.x}%`, y2: `${pb.y}%` })
-                        }),
-                      ),
-                      ...agents.map((a) => {
-                        const p = pos(a)
-                        return h('span', { key: a.id, className: 'th-thumb-dot', title: a.name,
-                          style: { left: `${p.x}%`, top: `${p.y}%` } })
-                      }),
-                    ],
+                  : thumbSvg(agents),
               ),
               h('div', { className: 'th-thumb-meta' }, `${agents.length} 个 Agent · ${(ws.sessionIds || []).length} 个会话`),
             )
@@ -789,6 +844,8 @@
         const workspaceId = workspace?.workspaceId
         const workspaceTitle = workspace?.title
         const notices = useRemoteNotices(ctx)
+        const permissionCatalog = usePermissionCatalog(ctx)
+        const lang = String(navigator?.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en'
 
         const [board, setBoard] = useState(null)
         const [removedAgents, setRemovedAgents] = useState([])
@@ -1066,6 +1123,10 @@
               await ref.ready
               return ref.binding.session.prompt([{ type: 'text', text: initText(agent) }], 'queue', undefined, crypto.randomUUID())
             })
+            if (agent.defaultPermission) {
+              await applySessionPermission(ctx, sessionId, agent.defaultPermission)
+              log(`<b>${agent.name}</b> 权限已设为 ${agent.defaultPermission}`)
+            }
             await api('/agent', { method: 'POST', body: { ...agent, sessionId } })
             log(`<b>${agent.name}</b> 已实例化并绑定会话`)
             notify('已实例化，初始化设定已发送至新会话')
@@ -1113,6 +1174,10 @@
               const res = await ref.binding.session.prompt(msgs, 'queue', undefined, crypto.randomUUID())
               if (res && res.ok === false) throw new Error(res.error?.message || '恢复提示词发送失败')
             })
+            if (agent.defaultPermission) {
+              await applySessionPermission(ctx, newSid, agent.defaultPermission)
+              log(`<b>${agent.name}</b> 新会话权限已设为 ${agent.defaultPermission}`)
+            }
             // 6) 重绑卡片
             trace('重绑卡片')
             await api('/agent', { method: 'POST', body: { ...agent, sessionId: newSid } })
@@ -1126,6 +1191,40 @@
             notify(msg)
           } finally { setRefreshBusy(false) }
         }
+
+        // 上下文上限自动刷新：对设置了 contextLimit（>0）的已实例化 Agent 定时读取
+        // contextPressure 占用百分比，达到阈值且当前空闲时自动触发刷新实例（默认关闭）。
+        const autoRefreshBusyRef = useRef(new Set())
+        const autoRefreshStateRef = useRef({ board, runRefresh, t, notify, log })
+        useEffect(() => {
+          autoRefreshStateRef.current = { board, runRefresh, t, notify, log }
+        }, [board, runRefresh, t, notify, log])
+        useEffect(() => {
+          const id = setInterval(async () => {
+            const { board: b, runRefresh: refreshFn, t: tt, notify: note, log: addLog } = autoRefreshStateRef.current
+            const targets = (b?.agents || []).filter((a) => a.sessionId && a.contextLimit > 0)
+            for (const a of targets) {
+              if (autoRefreshBusyRef.current.has(a.id)) continue
+              try {
+                const ctxInfo = await api(`/context?id=${encodeURIComponent(a.id)}`)
+                if (!ctxInfo || !ctxInfo.percent || ctxInfo.percent < a.contextLimit) continue
+                // 会话仍在运行时不打断：等空闲再刷新。
+                const state = await api(`/status?id=${encodeURIComponent(a.id)}`)
+                if (state && state.running) continue
+                autoRefreshBusyRef.current.add(a.id)
+                addLog(`<b>${a.name}</b> 上下文 ${ctxInfo.percent}% ≥ ${a.contextLimit}%，自动刷新实例`)
+                note(`「${a.name}」上下文已达上限，正在自动刷新实例…`)
+                await refreshFn(a, { saveText: a.savePrompt || tt('defaultSavePrompt'), restoreText: a.restorePrompt || tt('defaultRestorePrompt') })
+              } catch (err) {
+                console.warn('[team-hub] auto refresh failed:', err?.message)
+              } finally {
+                // 新会话 id 已变化，移除旧 busy 标记；下一轮用新 agent 状态重新评估。
+                autoRefreshBusyRef.current.delete(a.id)
+              }
+            }
+          }, 10000)
+          return () => clearInterval(id)
+        }, [])
 
         const removeAgent = async (agent) => {
           if (!window.confirm(`移除 Agent「${agent.name}」？\n其会话将被归档；之后在侧边栏恢复该会话，Agent 会自动回到画布。`)) return
@@ -1276,7 +1375,7 @@
           ),
           h('div', { className: `th-toast ${toast ? 'show' : ''}` }, toast),
           error ? h('div', { className: 'th-toast show', style: { color: 'var(--dsw-alias-state-error-primary)' } }, error) : null,
-          form !== null ? h(AgentForm, { agent: form.id ? form : null, t, workspaceTitle, onClose: () => setForm(null), onSave: saveAgent }) : null,
+          form !== null ? h(AgentForm, { agent: form.id ? form : null, t, lang, catalog: permissionCatalog, workspaceTitle, onClose: () => setForm(null), onSave: saveAgent }) : null,
           composer ? h(Composer, { agent: composer.agent, t, onClose: () => setComposer(null), onSend: (text) => sendMessage(composer.agent, text) }) : null,
           refreshing ? h(RefreshModal, { agent: refreshing, t, busy: refreshBusy, onClose: () => setRefreshing(null), onRun: (p) => runRefresh(refreshing, p) }) : null,
           boardOpen ? h(TeamBoardPanel, { t, agents, refreshKey: boardKey, onClose: () => setBoardOpen(false), onLogs: (ag) => { setBoardOpen(false); setLogAgent(ag) } }) : null,
@@ -1304,6 +1403,8 @@
           activity: '协作动态', expandCanvas: '切回整个画布',
           backToList: '画布列表', toggleMessages: '显示/隐藏协作动态', hideMessages: '隐藏动态', showMessages: '显示动态', allWorkspaces: '全部工作区', expandCanvasShort: '全画布',
           canCreateAgent: '允许该 Agent 创建其他 Agent（硬约束）', canCreateAgentHint: '勾选后该 Agent 才可使用 team_hub_create_agent 工具；未勾选将被系统拦截。',
+          defaultPermission: '会话默认权限', inheritPermission: '继承宿主默认', defaultPermissionHint: '新建/刷新该 Agent 的会话时，用宿主原生 /permission 命令设为该权限；与输入框权限选项一致。',
+          contextLimit: '上下文上限自动刷新 (%)', contextLimitHint: '0 = 不自动刷新。达到该占用百分比且会话空闲时，自动「保存进度→刷新实例→恢复进度」。',
         },
         en: {
           title: 'Team Hub', panel: 'Team canvas', workspaceAction: 'Open in Team Hub', refresh: 'Refresh', newAgent: 'New agent',
@@ -1323,6 +1424,8 @@
           activity: 'Activity', expandCanvas: 'Back to full canvas',
           backToList: 'Canvas list', toggleMessages: 'Show/hide activity', hideMessages: 'Hide activity', showMessages: 'Show activity', allWorkspaces: 'All workspaces', expandCanvasShort: 'Full canvas',
           canCreateAgent: 'Allow this agent to create other agents (hard constraint)', canCreateAgentHint: 'Only when checked can this agent use the team_hub_create_agent tool; otherwise it is blocked by the system.',
+          defaultPermission: 'Default session permission', inheritPermission: 'Inherit host default', defaultPermissionHint: 'When instantiating or refreshing this agent, set the session permission via the native /permission command; options match the composer.',
+          contextLimit: 'Auto-refresh at context limit (%)', contextLimitHint: '0 = never. When usage reaches this percent and the session is idle, it saves progress, refreshes the instance, and restores progress.',
         },
       }
 
@@ -1383,7 +1486,7 @@
         })
       }
 
-      return { apply, inject: ['slots', 'locale', 'layout', 'uiWorkspace', 'sessions', 'workspaces', 'contextMenus', 'remote', 'remote.session', 'sidebarRight', 'sidebarRightTabs'] }
+      return { apply, inject: ['slots', 'locale', 'layout', 'uiWorkspace', 'sessions', 'workspaces', 'contextMenus', 'remote', 'remote.session', 'remote.permissionPresets', 'sidebarRight', 'sidebarRightTabs'] }
     },
   })
 })()

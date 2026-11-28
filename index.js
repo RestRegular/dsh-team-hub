@@ -95,6 +95,9 @@ function createStore() {
         duties: String(input.duties ?? existing?.duties ?? '').slice(0, 4000),
         savePrompt: String(input.savePrompt ?? existing?.savePrompt ?? '').slice(0, 4000),
         restorePrompt: String(input.restorePrompt ?? existing?.restorePrompt ?? '').slice(0, 4000),
+        // 会话默认权限预设（走 DSH 原生 /permission）；0=不自动刷新，>0=上下文占用百分比阈值。
+        defaultPermission: String(input.defaultPermission ?? existing?.defaultPermission ?? ''),
+        contextLimit: Number.isFinite(input.contextLimit) ? input.contextLimit : (existing?.contextLimit ?? 0),
         x: Number.isFinite(input.x) ? input.x : (existing?.x ?? 80),
         y: Number.isFinite(input.y) ? input.y : (existing?.y ?? 80),
         permissions: {
@@ -258,6 +261,23 @@ async function sessionState(ctx, sessionId) {
   return res?.value ?? res ?? null
 }
 
+/** 读取会话的上下文占用（contextPressure 投影），供面板做「上下文上限自动刷新」判断。 */
+async function sessionContextPressure(ctx, sessionId) {
+  const controller = ctx.get('sessionController')
+  if (!controller || typeof controller.projections !== 'function') return null
+  try {
+    const res = await controller.projections({ sessionId }, abortSignal())
+    if (res && res.ok === false) return null
+    const value = res?.value ?? res
+    if (!value || value.kind !== 'sequenced' || !value.values) return null
+    const p = value.values.contextPressure
+    if (!p) return null
+    const used = p.projectedTokens ?? p.pressureTokens
+    if (used === undefined || !p.contextWindow) return null
+    return { used, window: p.contextWindow, percent: Math.min(100, Math.round(used / p.contextWindow * 100)) }
+  } catch { return null }
+}
+
 async function sessionReply(ctx, sessionId, maxMessages = 12) {
   const controller = ctx.get('sessionController')
   if (!controller || typeof controller.wait !== 'function') return ''
@@ -374,6 +394,11 @@ function mountApi(ctx, store) {
             const agent = store.findAgent(url.searchParams.get('id'))
             if (!agent?.sessionId) return writeJson(res, { ok: true, value: null })
             return writeJson(res, { ok: true, value: await sessionState(ctx, agent.sessionId) })
+          }
+          if (path === '/context' && method === 'GET') {
+            const agent = store.findAgent(url.searchParams.get('id'))
+            if (!agent?.sessionId) return writeJson(res, { ok: true, value: null })
+            return writeJson(res, { ok: true, value: await sessionContextPressure(ctx, agent.sessionId) })
           }
           if (path === '/reply' && method === 'GET') {
             const agent = store.findAgent(url.searchParams.get('id'))
