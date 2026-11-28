@@ -327,10 +327,13 @@
 .th-card-unread { position:absolute; left:calc(100% + 10px); top:0; width:150px; max-height:150px; display:flex; flex-direction:column; background:var(--dsw-alias-bg-layer-1); border:1px solid var(--dsw-alias-brand-primary); border-radius:10px; box-shadow:0 4px 14px rgba(0,0,0,.16); overflow:hidden; cursor:default; }
 .th-unread-title { flex:0 0 auto; padding:5px 8px; font-size:10px; font-weight:700; color:var(--dsw-alias-brand-primary); background:color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent); border-bottom:1px solid var(--dsw-alias-border-l1); }
 .th-unread-list { flex:1 1 auto; min-height:0; overflow-y:auto; padding:4px; display:flex; flex-direction:column; gap:3px; }
-.th-unread-item { appearance:none; text-align:left; border:0; border-radius:6px; background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-primary); font-size:10.5px; line-height:1.35; padding:5px 7px; cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:inherit; }
+.th-unread-row { display:flex; align-items:center; gap:2px; }
+.th-unread-item { appearance:none; flex:1 1 auto; min-width:0; text-align:left; border:0; border-radius:6px; background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-primary); font-size:10.5px; line-height:1.35; padding:5px 7px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:inherit; }
+.th-unread-dismiss { appearance:none; flex:0 0 auto; border:0; background:transparent; color:var(--dsw-alias-label-secondary); font-size:13px; line-height:1; padding:4px 5px; border-radius:5px; }
+.th-unread-dismiss:hover { background:var(--dsw-alias-interactive-bg-hover); color:var(--dsw-alias-state-error-primary); }
 .th-unread-item:hover { background:var(--dsw-alias-interactive-bg-hover); color:var(--dsw-alias-brand-primary); }
 .th-card-unread, .th-card-unread * { cursor:default !important; }
-.th-unread-item { cursor:pointer !important; }
+.th-unread-item, .th-unread-dismiss { cursor:pointer !important; }
 .th-card { position:relative; width:236px; border:1px solid var(--dsw-alias-border-l2); border-radius:14px; background:var(--dsw-alias-bg-layer-1); box-shadow:0 6px 22px rgba(0,0,0,.14); overflow:hidden; transition:box-shadow .18s ease, border-color .18s ease; }
 .th-card:hover { box-shadow:0 10px 32px rgba(0,0,0,.22); border-color:var(--dsw-alias-brand-primary); }
 /* 当前会话对应的 Agent 卡片：加粗高亮边框 + 外发光，突出显示 */
@@ -562,7 +565,7 @@
         )
       }
 
-      function AgentCard({ agent, feed, notices, statusMap, active, unreadPanels, onPanelClick, onDragStart, onMessage, onOpen, onEdit, onRemove, onStatus, onInstantiate, onRefresh, onLogs }) {
+      function AgentCard({ agent, feed, notices, statusMap, active, unreadPanels, onPanelClick, onPanelDismiss, onDragStart, onMessage, onOpen, onEdit, onRemove, onStatus, onInstantiate, onRefresh, onLogs }) {
         const status = effectiveStatus(agent, statusMap)
         const sid = agent.sessionId
         const extra = sid ? (notices[sid] || []) : []
@@ -614,10 +617,16 @@
             ? h('div', { className: 'th-card-unread' },
                 h('div', { className: 'th-unread-title' }, `📋 新提交 (${unreadPanels.length})`),
                 h('div', { className: 'th-unread-list' },
-                  unreadPanels.map((p) => h('button', {
-                    key: p.id, className: 'th-unread-item', title: p.title || '看板',
-                    onClick: () => onPanelClick?.(p),
-                  }, p.title || '看板')),
+                  unreadPanels.map((p) => h('div', { key: p.id, className: 'th-unread-row' },
+                    h('button', {
+                      className: 'th-unread-item', title: p.title || '看板',
+                      onClick: () => onPanelClick?.(p),
+                    }, p.title || '看板'),
+                    h('button', {
+                      className: 'th-unread-dismiss', title: '标记已读（不跳转）',
+                      onClick: (e) => { e.stopPropagation(); onPanelDismiss?.(p) },
+                    }, '×'),
+                  )),
                 ),
               )
             : null,
@@ -1498,9 +1507,9 @@
         return selected
       }
 
-      function AgentNode({ agent, ctx, notices, statusMap, active, unreadPanels, onPanelClick, ...handlers }) {
+      function AgentNode({ agent, ctx, notices, statusMap, active, unreadPanels, onPanelClick, onPanelDismiss, ...handlers }) {
         const feed = useAgentFeed(ctx, agent.sessionId)
-        return h(AgentCard, { agent, feed, notices, statusMap, active, unreadPanels, onPanelClick, ...handlers })
+        return h(AgentCard, { agent, feed, notices, statusMap, active, unreadPanels, onPanelClick, onPanelDismiss, ...handlers })
       }
 
       function TeamHubPage(props) {
@@ -1623,16 +1632,22 @@
           return () => clearInterval(id)
         }, [refreshAll])
         // 点击卡片右侧的新提交标题：标记已读 → 切到看板界面 → 自动把该记录加入展示区。
-        const openPanelFromCard = useCallback((p) => {
+        const markPanelSeen = (p) => {
           seenPanels.add(p.id); saveSeen(seenPanels)
           setUnreadByAgent((g) => {
             const next = { ...g }
             if (next[p.agentId]) next[p.agentId] = next[p.agentId].filter((x) => x.id !== p.id)
             return next
           })
+        }
+        // 点击标题：标记已读 → 切到看板 → 自动加入展示区。
+        const openPanelFromCard = useCallback((p) => {
+          markPanelSeen(p)
           setAutoAddPanel(p.id)
           setView('board')
         }, [])
+        // 点 ×：仅标记已读消掉提醒，不跳转界面。
+        const dismissPanelFromCard = useCallback((p) => { markPanelSeen(p) }, [])
 
         // 消息传递动画：board 里出现新的 Agent→Agent 沟通时，画一次光点飞行。
         const seenCollabRef = useRef(null) // null=尚未初始化（跳过历史），之后为 id 集合
@@ -2132,6 +2147,7 @@
                   active: !!(props.compact && sidebarSessionId && a.sessionId === sidebarSessionId),
                   unreadPanels: unreadByAgent[a.id] || [],
                   onPanelClick: openPanelFromCard,
+                  onPanelDismiss: dismissPanelFromCard,
                   onDragStart,
                   onMessage: (ag) => setComposer({ agent: ag }),
                   onOpen: openInSplit,
