@@ -39,6 +39,16 @@
         return data.value
       }
 
+      // 看板记录「已查看」标记：存在 localStorage，跨刷新保持。卡片右侧只列未查看的记录。
+      const SEEN_KEY = MODULE_ID + ':seen-panels'
+      function loadSeen() {
+        try { return new Set(JSON.parse(localStorage.getItem(SEEN_KEY) || '[]')) } catch { return new Set() }
+      }
+      function saveSeen(set) {
+        try { localStorage.setItem(SEEN_KEY, JSON.stringify([...set])) } catch {}
+      }
+      const seenPanels = loadSeen()
+
       const STATUS_LABEL = {
         uninstantiated: '还未实例化', idle: '空闲', working: '工作中',
         done: '已完成', failed: '失败', archived: '已归档',
@@ -313,6 +323,14 @@
 .th-packet { fill:var(--dsw-alias-brand-primary); }
 .th-node { position:absolute; width:236px; will-change:transform; transition:transform .18s cubic-bezier(.2,.8,.2,1); }
 .th-node.dragging-node { transition:none; z-index:20; }
+/* Agent 卡片右侧外部：未查看看板提交记录窄列表 */
+.th-card-unread { position:absolute; left:calc(100% + 10px); top:0; width:150px; max-height:150px; display:flex; flex-direction:column; background:var(--dsw-alias-bg-layer-1); border:1px solid var(--dsw-alias-brand-primary); border-radius:10px; box-shadow:0 4px 14px rgba(0,0,0,.16); overflow:hidden; cursor:default; }
+.th-unread-title { flex:0 0 auto; padding:5px 8px; font-size:10px; font-weight:700; color:var(--dsw-alias-brand-primary); background:color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent); border-bottom:1px solid var(--dsw-alias-border-l1); }
+.th-unread-list { flex:1 1 auto; min-height:0; overflow-y:auto; padding:4px; display:flex; flex-direction:column; gap:3px; }
+.th-unread-item { appearance:none; text-align:left; border:0; border-radius:6px; background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-primary); font-size:10.5px; line-height:1.35; padding:5px 7px; cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:inherit; }
+.th-unread-item:hover { background:var(--dsw-alias-interactive-bg-hover); color:var(--dsw-alias-brand-primary); }
+.th-card-unread, .th-card-unread * { cursor:default !important; }
+.th-unread-item { cursor:pointer !important; }
 .th-card { position:relative; width:236px; border:1px solid var(--dsw-alias-border-l2); border-radius:14px; background:var(--dsw-alias-bg-layer-1); box-shadow:0 6px 22px rgba(0,0,0,.14); overflow:hidden; transition:box-shadow .18s ease, border-color .18s ease; }
 .th-card:hover { box-shadow:0 10px 32px rgba(0,0,0,.22); border-color:var(--dsw-alias-brand-primary); }
 /* 当前会话对应的 Agent 卡片：加粗高亮边框 + 外发光，突出显示 */
@@ -542,7 +560,7 @@
         )
       }
 
-      function AgentCard({ agent, feed, notices, statusMap, active, onDragStart, onMessage, onOpen, onEdit, onRemove, onStatus, onInstantiate, onRefresh, onLogs }) {
+      function AgentCard({ agent, feed, notices, statusMap, active, unreadPanels, onPanelClick, onDragStart, onMessage, onOpen, onEdit, onRemove, onStatus, onInstantiate, onRefresh, onLogs }) {
         const status = effectiveStatus(agent, statusMap)
         const sid = agent.sessionId
         const extra = sid ? (notices[sid] || []) : []
@@ -589,6 +607,18 @@
                   ),
                 ),
           ),
+          // 卡片右侧外部：未查看的看板提交记录窄列表。
+          unreadPanels && unreadPanels.length
+            ? h('div', { className: 'th-card-unread' },
+                h('div', { className: 'th-unread-title' }, `📋 新提交 (${unreadPanels.length})`),
+                h('div', { className: 'th-unread-list' },
+                  unreadPanels.map((p) => h('button', {
+                    key: p.id, className: 'th-unread-item', title: p.title || '看板',
+                    onClick: () => onPanelClick?.(p),
+                  }, p.title || '看板')),
+                ),
+              )
+            : null,
         )
       }
 
@@ -1184,7 +1214,7 @@
       }
 
       /** 团队看板独立界面：顶部标签始终含「看板」+全部 Agent；每页左右两区。 */
-      function TeamBoardPanel({ t, agents, onClose, onSettings, refreshKey, notify }) {
+      function TeamBoardPanel({ t, agents, onClose, onSettings, refreshKey, notify, autoAddPanel, onAutoAddConsumed }) {
         const [panels, setPanels] = useState([])
         const [tab, setTab] = useState('__all__')
         // 右区展示的记录 id（与左侧列表、筛选分离）；关闭只是隐藏，不删记录。
@@ -1239,6 +1269,19 @@
         }, [])
         useEffect(() => { load(); const id = setInterval(load, 5000); return () => clearInterval(id) }, [load])
         useEffect(() => { load() }, [refreshKey, load])
+        // 从卡片新提交标题点进来：把该记录自动加入展示区（看板页），并标记已查看。
+        useEffect(() => {
+          if (!autoAddPanel) return
+          const p = panels.find((x) => x.id === autoAddPanel)
+          if (!p) return // 等 panels 加载完成
+          setTab('__all__')
+          setShown((s) => {
+            const cur = s['__all__'] || []
+            return cur.includes(p.id) ? s : { ...s, ['__all__']: [...cur, p.id] }
+          })
+          seenPanels.add(p.id); saveSeen(seenPanels)
+          onAutoAddConsumed?.()
+        }, [autoAddPanel, panels])
 
         const agentById = useMemo(() => Object.fromEntries((agents || []).map((a) => [a.id, a])), [agents])
         const nameOf = (p) => p.agentName || agentById[p.agentId]?.name || '未知 Agent'
@@ -1272,10 +1315,14 @@
 
         const shownIds = shown[tab] || []
         const shownPanels = shownIds.map((id) => panels.find((p) => p.id === id)).filter(Boolean)
-        const addToStage = (id) => setShown((s) => {
-          const cur = s[tab] || []
-          return cur.includes(id) ? s : { ...s, [tab]: [...cur, id] }
-        })
+        const addToStage = (id) => {
+          // 在看板里查看（加入展示区）也算已查看，卡片右侧未读列表随即移除。
+          if (!seenPanels.has(id)) { seenPanels.add(id); saveSeen(seenPanels) }
+          setShown((s) => {
+            const cur = s[tab] || []
+            return cur.includes(id) ? s : { ...s, [tab]: [...cur, id] }
+          })
+        }
         const closePanel = (id) => setShown((s) => ({ ...s, [tab]: (s[tab] || []).filter((x) => x !== id) }))
         const setLayout = async (id, layout) => {
           try { await api('/panel', { method: 'POST', body: { id, layout } }); load() } catch {}
@@ -1442,9 +1489,9 @@
         return selected
       }
 
-      function AgentNode({ agent, ctx, notices, statusMap, active, ...handlers }) {
+      function AgentNode({ agent, ctx, notices, statusMap, active, unreadPanels, onPanelClick, ...handlers }) {
         const feed = useAgentFeed(ctx, agent.sessionId)
-        return h(AgentCard, { agent, feed, notices, statusMap, active, ...handlers })
+        return h(AgentCard, { agent, feed, notices, statusMap, active, unreadPanels, onPanelClick, ...handlers })
       }
 
       function TeamHubPage(props) {
@@ -1511,6 +1558,10 @@
         // 侧栏概览：无绑定工作区时展示缩略图，有绑定则直接进入该工作区画布。
         const [overviewMode, setOverviewMode] = useState(initialOverview)
         const [allBoards, setAllBoards] = useState({})
+        // 卡片右侧未查看的看板提交记录（按 agentId 分组）；seenPanels 存在 localStorage。
+        const [unreadByAgent, setUnreadByAgent] = useState({})
+        // 从卡片新提交标题点进来时要自动加入看板展示区的记录 id。
+        const [autoAddPanel, setAutoAddPanel] = useState(null)
         const userNavigatedRef = useRef(false) // 用户是否手动点过缩略图/返回列表
         const [zoom, setZoom] = useState(props.compact ? 0.6 : 1)
         const showCanvas = !overviewMode
@@ -1544,9 +1595,36 @@
         }, [refresh, workspaceId])
         // 概览缩略图：拉整份看板，按工作区分组渲染（主面板与侧栏都需要）。
         const refreshAll = useCallback(async () => {
-          try { setAllBoards(await api('/state')) } catch {}
+          try {
+            const snap = await api('/state')
+            setAllBoards(snap)
+            // 每个 Agent 的未查看看板记录（排除已 seen 的）。
+            const groups = {}
+            for (const p of (snap?.panels || [])) {
+              if (seenPanels.has(p.id)) continue
+              const k = p.agentId || 'unknown'
+              ;(groups[k] || (groups[k] = [])).push(p)
+            }
+            for (const k of Object.keys(groups)) groups[k].sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0))
+            setUnreadByAgent(groups)
+          } catch {}
         }, [])
         useEffect(() => { refreshAll() }, [refreshAll])
+        useEffect(() => {
+          const id = setInterval(refreshAll, 4000)
+          return () => clearInterval(id)
+        }, [refreshAll])
+        // 点击卡片右侧的新提交标题：标记已读 → 切到看板界面 → 自动把该记录加入展示区。
+        const openPanelFromCard = useCallback((p) => {
+          seenPanels.add(p.id); saveSeen(seenPanels)
+          setUnreadByAgent((g) => {
+            const next = { ...g }
+            if (next[p.agentId]) next[p.agentId] = next[p.agentId].filter((x) => x.id !== p.id)
+            return next
+          })
+          setAutoAddPanel(p.id)
+          setView('board')
+        }, [])
 
         // 消息传递动画：board 里出现新的 Agent→Agent 沟通时，画一次光点飞行。
         const seenCollabRef = useRef(null) // null=尚未初始化（跳过历史），之后为 id 集合
@@ -1932,6 +2010,7 @@
         if (view === 'board') {
           return h(TeamBoardPanel, {
             t, agents, refreshKey: boardKey, notify,
+            autoAddPanel, onAutoAddConsumed: () => setAutoAddPanel(null),
             onClose: () => setView('list'),
             onSettings: () => setView('settings'),
           })
@@ -2013,6 +2092,8 @@
                 agents.map((a) => h(AgentNode, {
                   key: a.id, agent: a, ctx, notices, statusMap,
                   active: !!(props.compact && sidebarSessionId && a.sessionId === sidebarSessionId),
+                  unreadPanels: unreadByAgent[a.id] || [],
+                  onPanelClick: openPanelFromCard,
                   onDragStart,
                   onMessage: (ag) => setComposer({ agent: ag }),
                   onOpen: openInSplit,
