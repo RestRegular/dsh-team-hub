@@ -1570,7 +1570,8 @@
           }
           el.addEventListener('wheel', onWheel, { passive: false })
           return () => el.removeEventListener('wheel', onWheel)
-        }, [showCanvas])
+          // view 变化（设置页/看板切回画布）会让 canvas 元素重新挂载，需重新绑定。
+        }, [showCanvas, view])
 
         // 拖拽空白处平移画布（改 pan transform）；点在卡片上不触发。
         useEffect(() => {
@@ -1598,13 +1599,15 @@
             window.removeEventListener('pointermove', move)
             window.removeEventListener('pointerup', up)
           }
-        }, [showCanvas])
+        }, [showCanvas, view])
 
         // 鼠标指针始终自定义，尺寸随 zoom 变化；用 CSS 变量覆盖整个画布子树。
+        // 关键：从设置页/看板切回画布时 canvas 元素重新挂载，必须把 view 放进依赖，
+        // 否则新元素拿不到 --th-cursor，自定义鼠标样式丢失。
         useEffect(() => {
           const el = canvasRef.current
           if (el) el.style.setProperty('--th-cursor', makeCursor(zoom, panning))
-        }, [zoom, panning, showCanvas])
+        }, [zoom, panning, showCanvas, view])
 
         const notify = useCallback((msg) => {
           setToast(msg)
