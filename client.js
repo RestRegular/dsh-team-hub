@@ -391,31 +391,35 @@
 .th-send-mode.on { color:var(--dsw-alias-brand-primary); border-color:var(--dsw-alias-brand-primary); background:color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, var(--dsw-alias-bg-layer-2)); font-weight:600; }
 /* 工具日志面板仍用 th-log-* 样式；协作动态面板已移除 */
 @keyframes th-slide { from{opacity:0; transform:translateX(10px)} to{opacity:1; transform:none} }
-/* 团队看板浮窗 */
-.th-board-panel { position:absolute; right:14px; top:56px; width:380px; max-height:calc(100% - 70px); overflow:auto; background:var(--dsw-alias-bg-overlay); border:1px solid var(--dsw-alias-border-l2); border-radius:14px; box-shadow:0 12px 40px rgba(0,0,0,.3); z-index:60; animation:th-rise .2s ease both; padding:14px 16px; }
-.th-board-head { display:flex; align-items:center; margin-bottom:10px; }
-.th-board-head h3 { margin:0; flex:1 1 auto; font-size:14px; }
-.th-board-section { margin-top:12px; border-top:1px solid var(--dsw-alias-border-l1); padding-top:10px; }
-.th-board-sub { font-size:11px; color:var(--dsw-alias-label-secondary); margin-bottom:8px; font-weight:600; }
-.th-task-add { display:flex; gap:6px; margin-bottom:8px; }
-.th-task-add .th-input { flex:1 1 auto; min-width:0; padding:5px 8px; font-size:11px; }
-.th-task-add .th-btn { flex:0 0 auto; padding:4px 10px; }
-.th-board-wide { width:min(94vw, 1080px); height:min(88vh, 800px); display:flex; flex-direction:column; }
-.th-board-tabs { display:flex; gap:4px; flex-wrap:wrap; border-bottom:1px solid var(--dsw-alias-border-l1); padding-bottom:6px; margin-bottom:8px; flex:0 0 auto; }
-.th-board-columns { flex:1 1 auto; min-height:0; display:flex; gap:10px; }
-.th-board-left { flex:0 0 290px; display:flex; flex-direction:column; min-height:0; border:1px solid var(--dsw-alias-border-l1); border-radius:10px; background:var(--dsw-alias-bg-layer-1); overflow:hidden; }
+/* 团队看板独立界面（整屏） */
+.th-board-view { display:flex; flex-direction:column; width:100%; height:100%; min-height:0; background:var(--dsw-alias-bg-base); color:var(--dsw-alias-label-primary); font-family:inherit; }
+.th-board-head { display:flex; align-items:center; gap:10px; padding:12px 18px; border-bottom:1px solid var(--dsw-alias-border-l1); background:var(--dsw-alias-bg-layer-1); flex:0 0 auto; }
+.th-board-head h3 { margin:0; font-size:15px; font-weight:650; }
+.th-board-tabs { display:flex; gap:4px; flex-wrap:wrap; padding:8px 16px 0; border-bottom:1px solid var(--dsw-alias-border-l1); flex:0 0 auto; }
+.th-board-columns { flex:1 1 auto; min-height:0; display:flex; gap:10px; padding:12px 16px 16px; }
+.th-board-left { flex:0 0 300px; display:flex; flex-direction:column; min-height:0; border:1px solid var(--dsw-alias-border-l1); border-radius:10px; background:var(--dsw-alias-bg-layer-1); overflow:hidden; }
 .th-board-right { flex:1 1 auto; min-width:0; min-height:0; display:flex; flex-direction:column; }
-.th-filter-bar { display:flex; flex-direction:column; gap:6px; padding:10px; border-bottom:1px solid var(--dsw-alias-border-l1); flex:0 0 auto; }
-.th-filter-bar .th-input { padding:6px 8px; font-size:11.5px; }
-.th-board-section-title { padding:10px; font-size:12px; font-weight:650; border-bottom:1px solid var(--dsw-alias-border-l1); }
+.th-filter-bar { display:flex; flex-direction:column; gap:8px; padding:10px; border-bottom:1px solid var(--dsw-alias-border-l1); flex:0 0 auto; }
+.th-filter-bar .th-input { padding:8px 10px; font-size:12px; }
+.th-board-section-title { padding:10px 12px; font-size:12px; font-weight:650; border-bottom:1px solid var(--dsw-alias-border-l1); }
 .th-board-records { flex:1 1 auto; min-height:0; overflow:auto; padding:8px; display:flex; flex-direction:column; gap:6px; }
 .th-board-record { appearance:none; text-align:left; display:flex; flex-direction:column; gap:3px; border:1px solid var(--dsw-alias-border-l1); border-radius:8px; background:var(--dsw-alias-bg-base); color:var(--dsw-alias-label-primary); padding:8px 10px; cursor:pointer; transition:border-color .16s ease, background .16s ease; font-family:inherit; }
 .th-board-record:hover { border-color:var(--dsw-alias-brand-primary); background:var(--dsw-alias-interactive-bg-hover); }
 .th-board-rec-title { font-size:12px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .th-board-rec-time { font-size:10px; color:var(--dsw-alias-label-secondary); }
 .th-board-rec-tpl { font-size:9px; color:var(--dsw-alias-brand-primary); align-self:flex-start; border:1px solid var(--dsw-alias-border-l2); border-radius:5px; padding:1px 5px; }
-.th-board-empty { flex:1 1 auto; display:flex; align-items:center; justify-content:center; border:1px dashed var(--dsw-alias-border-l2); border-radius:10px; }
-.th-panel-stage { position:relative; flex:1 1 auto; min-height:0; overflow:auto; background-color:var(--dsw-alias-bg-base); background-image:linear-gradient(to right, var(--dsw-alias-border-l1) 1px, transparent 1px), linear-gradient(to bottom, var(--dsw-alias-border-l1) 1px, transparent 1px); background-size:20px 20px; border-radius:10px; }
+/* 展示区始终白色网格 */
+.th-panel-stage { position:relative; flex:1 1 auto; min-height:0; overflow:auto; background-color:#ffffff; background-image:linear-gradient(to right, #e8ecf3 1px, transparent 1px), linear-gradient(to bottom, #e8ecf3 1px, transparent 1px); background-size:22px 22px; border:1px solid var(--dsw-alias-border-l1); border-radius:10px; }
+/* 自定义样式下拉框 */
+.th-dropdown { position:relative; }
+.th-dropdown-btn { appearance:none; width:100%; display:flex; align-items:center; justify-content:space-between; gap:8px; border:1px solid var(--dsw-alias-border-l2); background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-primary); border-radius:8px; padding:8px 10px; font-size:12px; cursor:pointer; font-family:inherit; transition:border-color .16s ease; }
+.th-dropdown-btn:hover,.th-dropdown-btn.open { border-color:var(--dsw-alias-brand-primary); }
+.th-dd-placeholder { color:var(--dsw-alias-label-secondary); }
+.th-dd-arrow { font-size:10px; color:var(--dsw-alias-label-secondary); }
+.th-dropdown-menu { position:absolute; left:0; right:0; top:calc(100% + 4px); z-index:80; max-height:240px; overflow:auto; background:var(--dsw-alias-bg-overlay); border:1px solid var(--dsw-alias-border-l2); border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,.2); padding:4px; }
+.th-dropdown-item { appearance:none; display:block; width:100%; text-align:left; border:0; background:transparent; color:var(--dsw-alias-label-primary); border-radius:6px; padding:7px 9px; font-size:12px; cursor:pointer; font-family:inherit; }
+.th-dropdown-item:hover { background:var(--dsw-alias-interactive-bg-hover); }
+.th-dropdown-item.on { color:var(--dsw-alias-brand-primary); font-weight:650; background:color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent); }
 .th-panel-card { position:absolute; display:flex; flex-direction:column; background:var(--dsw-alias-bg-layer-1); border:1px solid var(--dsw-alias-border-l2); border-radius:10px; box-shadow:0 6px 20px rgba(0,0,0,.18); overflow:hidden; }
 .th-panel-head { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 10px; font-size:12px; font-weight:650; cursor:move; user-select:none; background:var(--dsw-alias-bg-layer-2); border-bottom:1px solid var(--dsw-alias-border-l1); }
 .th-panel-frame { flex:1 1 auto; width:100%; border:0; background:#fff; }
@@ -879,26 +883,160 @@
         )
       }
 
-      /* ------- 团队看板：Agent 提交的内容，按 Agent 标签页隔离，可拖动/缩放 ------- */
-      const PANEL_TEMPLATES = {
-        status: (p) => `<div style="font-family:inherit;padding:10px 14px"><h3 style="margin:0 0 8px">${escapeHtml(p.title || '状态')}</h3><pre style="white-space:pre-wrap;margin:0">${escapeHtml(p.content || '')}</pre></div>`,
-        metrics: (p) => {
-          let rows = ''
-          try {
-            const data = JSON.parse(p.content || '{}')
-            rows = Object.entries(data).map(([k, v]) => `<div style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid #ddd"><span>${escapeHtml(k)}</span><b>${escapeHtml(String(v))}</b></div>`).join('')
-          } catch { rows = `<pre>${escapeHtml(p.content || '')}</pre>` }
-          return `<div style="font-family:inherit;padding:10px 14px"><h3 style="margin:0 0 8px">${escapeHtml(p.title || '指标')}</h3>${rows}</div>`
-        },
-        progress: (p) => {
-          const m = /^(\d{1,3})%/u.exec(String(p.content || '').trim())
-          const pct = m ? Math.min(100, Number(m[1])) : 0
-          return `<div style="font-family:inherit;padding:10px 14px"><h3 style="margin:0 0 8px">${escapeHtml(p.title || '进度')}</h3><div style="background:#eee;border-radius:8px;height:16px;overflow:hidden"><div style="background:#4f8cff;height:100%;width:${pct}%"></div></div><div style="margin-top:6px">${pct}%</div></div>`
-        },
+      /* ------- 团队看板：按 contentType 美化渲染 Agent 提交的内容 ------- */
+      const PANEL_CSS = `
+        *{box-sizing:border-box}body{margin:0;padding:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:13px;color:#1f2430;line-height:1.6;background:#fff}
+        .p-wrap{padding:14px 16px}
+        .p-card{background:#fff;border:1px solid #e6e8ee;border-radius:12px;box-shadow:0 2px 10px rgba(20,30,60,.05);overflow:hidden}
+        .p-head{padding:9px 14px;background:linear-gradient(90deg,#eef4ff,#f7f9ff);border-bottom:1px solid #e3e9f5;font-weight:650;font-size:12.5px;color:#24406e;display:flex;align-items:center;gap:8px}
+        .p-badge{font-size:10px;font-weight:600;padding:2px 7px;border-radius:6px;background:#4f8cff;color:#fff;letter-spacing:.3px}
+        .p-body{padding:12px 14px}
+        pre{margin:0;white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;color:#2b3240;background:#f7f9fc;border:1px solid #eceff5;border-radius:8px;padding:10px 12px}
+        /* plaintext：带左侧强调线的段落 */
+        .p-text{white-space:pre-wrap;word-break:break-word;background:#fbfcff;border-left:3px solid #4f8cff;border-radius:0 8px 8px 0;padding:10px 14px;color:#2b3240}
+        .p-text .p-line{min-height:1.2em}
+        /* markdown */
+        .md h1{font-size:20px;margin:2px 0 10px;padding-bottom:6px;border-bottom:2px solid #eef1f6}
+        .md h2{font-size:17px;margin:14px 0 8px;padding-bottom:5px;border-bottom:1px solid #eef1f6}
+        .md h3{font-size:15px;margin:12px 0 6px}
+        .md p{margin:7px 0}
+        .md strong{color:#173a6b}.md em{color:#5b6472}
+        .md a{color:#2f6fe0;text-decoration:none}.md a:hover{text-decoration:underline}
+        .md code{background:#f0f3f9;border:1px solid #e3e8f2;border-radius:5px;padding:1px 5px;font-family:ui-monospace,Consolas,monospace;font-size:11.5px;color:#b23a63}
+        .md pre{background:#1f2430;color:#e8ecf5;border:0;padding:12px;border-radius:8px;margin:9px 0}
+        .md pre code{background:none;border:0;color:inherit;padding:0}
+        .md blockquote{margin:9px 0;padding:6px 12px;border-left:3px solid #9bb4e0;background:#f6f9ff;color:#4a5568;border-radius:0 6px 6px 0}
+        .md ul,.md ol{margin:7px 0;padding-left:22px}.md li{margin:3px 0}
+        .md hr{border:0;border-top:1px solid #eceff5;margin:12px 0}
+        /* table (csv / md table) */
+        table{border-collapse:collapse;width:100%;font-size:12px;margin:2px 0}
+        th,td{border:1px solid #e6e9f0;padding:7px 10px;text-align:left}
+        th{background:#f2f6fd;color:#24406e;font-weight:650;position:sticky;top:0}
+        tr:nth-child(even) td{background:#fafbfe}
+        /* list */
+        .p-list{list-style:none;margin:0;padding:0}
+        .p-list li{display:flex;align-items:flex-start;gap:9px;padding:7px 4px;border-bottom:1px solid #eef1f6}
+        .p-list li:last-child{border-bottom:0}
+        .p-list .p-idx{flex:0 0 auto;min-width:20px;height:20px;border-radius:6px;background:#eaf1ff;color:#2f6fe0;font-size:11px;font-weight:650;display:flex;align-items:center;justify-content:center;padding:0 5px}
+        /* json */
+        .p-json{margin:0;font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:1.55}
+        .p-json .k{color:#7b3fa1}.p-json .s{color:#0a7d55}.p-json .n{color:#b45309}.p-json .b{color:#c026d3}.p-json .null{color:#94a3b8}.p-json .punc{color:#64748b}
+      `
+      const WRAP_HTML = (body) => `<!doctype html><html><head><meta charset="utf-8"><style>${PANEL_CSS}</style></head><body><div class="p-wrap">${body}</div></body></html>`
+
+      /** 极简 Markdown → HTML（够用的常见语法：标题/粗斜体/行内代码/代码块/引用/列表/链接/分割线/表格）。 */
+      function mdToHtml(src) {
+        const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        const inline = (s) => esc(s)
+          .replace(/`([^`]+)`/g, '<code>$1</code>')
+          .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+          .replace(/(^|[^*])\*([^*]+)\*/g, '$1<em>$2</em>')
+          .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noreferrer">$1</a>')
+        const lines = String(src || '').split(/\r?\n/)
+        const out = []
+        let i = 0, inCode = false, codeBuf = []
+        const flushTable = (rows) => {
+          if (!rows.length) return ''
+          const cells = rows.map((r) => r.split('|').map((c) => c.trim()).filter((_, idx, a) => idx > 0 && idx < a.length - 1))
+          const head = cells[0]
+          const isSep = (r) => r.every((c) => /^:?-+:?$/.test(c))
+          let html = '<table><thead><tr>' + head.map((c) => `<th>${inline(c)}</th>`).join('') + '</tr></thead><tbody>'
+          const bodyRows = cells.length > 1 && isSep(cells[1]) ? cells.slice(2) : cells.slice(1)
+          for (const r of bodyRows) html += '<tr>' + r.map((c) => `<td>${inline(c)}</td>`).join('') + '</tr>'
+          return html + '</tbody></table>'
+        }
+        while (i < lines.length) {
+          const ln = lines[i]
+          if (/^```/.test(ln)) { inCode = !inCode; if (!inCode) out.push('<pre><code>' + esc(codeBuf.join('\n')) + '</code></pre>'); codeBuf = []; i++; continue }
+          if (inCode) { codeBuf.push(ln); i++; continue }
+          if (/^\s*$/.test(ln)) { i++; continue }
+          if (/^#{1,3}\s/.test(ln)) { const m = /^(#{1,3})\s+(.*)$/.exec(ln); out.push(`<h${m[1].length}>${inline(m[2])}</h${m[1].length}>`); i++; continue }
+          if (/^(---|\*\*\*|___)\s*$/.test(ln)) { out.push('<hr>'); i++; continue }
+          if (/^>\s?/.test(ln)) { out.push('<blockquote>' + inline(ln.replace(/^>\s?/, '')) + '</blockquote>'); i++; continue }
+          if (/^\s*([-*+]|\d+\.)\s+/.test(ln)) {
+            const ordered = /^\s*\d+\.\s+/.test(ln), items = []
+            while (i < lines.length && /^\s*([-*+]|\d+\.)\s+/.test(lines[i])) {
+              items.push(lines[i].replace(/^\s*([-*+]|\d+\.)\s+/, '')); i++
+            }
+            out.push(`<${ordered ? 'ol' : 'ul'}>` + items.map((x) => `<li>${inline(x)}</li>`).join('') + `</${ordered ? 'ol' : 'ul'}>`)
+            continue
+          }
+          if (/^\s*\|.*\|\s*$/.test(ln)) {
+            const rows = []
+            while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) { rows.push(lines[i].trim()); i++ }
+            out.push(flushTable(rows)); continue
+          }
+          out.push('<p>' + inline(ln) + '</p>'); i++
+        }
+        if (inCode) out.push('<pre><code>' + esc(codeBuf.join('\n')) + '</code></pre>')
+        return out.join('')
       }
-      // 自定义渲染代码原样注入 sandbox iframe：只给 allow-scripts，不给 allow-same-origin，
-      // 因而是不透明源，跑不了父页面 DOM / cookie，既自由又隔离。
-      const WRAP_HTML = (body) => `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;padding:0;height:100%;font-size:13px;color:#222;font-family:inherit}body{overflow:auto}</style></head><body>${body}</body></html>`
+
+      /** JSON → 带语法着色的 HTML。 */
+      function jsonToHtml(src) {
+        let data
+        try { data = JSON.parse(src) } catch { return `<pre>${escapeHtml(src)}</pre>` }
+        return `<pre class="p-json">${syntaxJson(JSON.stringify(data, null, 2))}</pre>`
+      }
+      function syntaxJson(text) {
+        // 必须在原文上做 token 化再逐段 escapeHtml：先 escape 会把引号变成 &quot;，导致 key/string 正则匹配不到。
+        const re = /("(?:\\.|[^"\\])*"\s*:)|("(?:\\.|[^"\\])*")|(\b-?\d+(?:\.\d+)?\b)|(\btrue\b|\bfalse\b)|(\bnull\b)/g
+        let out = '', last = 0, m
+        while ((m = re.exec(text)) !== null) {
+          out += escapeHtml(text.slice(last, m.index))
+          const [full, k, s, n, b, z] = m
+          if (k) out += `<span class="k">${escapeHtml(k)}</span>`
+          else if (s) out += `<span class="s">${escapeHtml(s)}</span>`
+          else if (n) out += `<span class="n">${escapeHtml(n)}</span>`
+          else if (b) out += `<span class="b">${escapeHtml(b)}</span>`
+          else if (z) out += `<span class="null">${escapeHtml(z)}</span>`
+          last = m.index + full.length
+        }
+        return out + escapeHtml(text.slice(last))
+      }
+
+      /** CSV → 表格（支持引号内逗号）。 */
+      function csvToHtml(src) {
+        const parse = (line) => {
+          const out = [], re = /("(?:[^"]|"")*"|[^,]*)(,|$)/g
+          let m
+          while ((m = re.exec(line)) !== null && m[1] !== '' || (m && m[2] === '')) {
+            out.push(m[1].startsWith('"') ? m[1].slice(1, -1).replace(/""/g, '"') : m[1])
+            if (m[2] === '') break
+          }
+          return out
+        }
+        const rows = String(src || '').split(/\r?\n/).filter((l) => l.trim() !== '').map(parse)
+        if (!rows.length) return '<pre>（空 CSV）</pre>'
+        const head = rows[0]
+        let html = '<table><thead><tr>' + head.map((c) => `<th>${escapeHtml(c)}</th>`).join('') + '</tr></thead><tbody>'
+        for (const r of rows.slice(1)) html += '<tr>' + head.map((_, i) => `<td>${escapeHtml(r[i] || '')}</td>`).join('') + '</tr>'
+        return html + '</tbody></table>'
+      }
+
+      /** list → 编号列表。 */
+      function listToHtml(src) {
+        const items = String(src || '').split(/\r?\n/).map((l) => l.replace(/^\s*([-*+]|\d+[.)])\s+/, '').trim()).filter(Boolean)
+        return '<ol class="p-list">' + items.map((x, i) => `<li><span class="p-idx">${i + 1}</span><span>${escapeHtml(x)}</span></li>`).join('') + '</ol>'
+      }
+
+      function renderPanelBody(panel) {
+        const type = panel.contentType || 'plaintext'
+        const content = panel.content || ''
+        let inner
+        switch (type) {
+          case 'markdown': inner = `<div class="md">${mdToHtml(content)}</div>`; break
+          case 'html': inner = content; break
+          case 'csv': inner = csvToHtml(content); break
+          case 'list': inner = listToHtml(content); break
+          case 'json': inner = jsonToHtml(content); break
+          case 'plaintext':
+          default:
+            inner = `<div class="p-text">${content.split(/\r?\n/).map((l) => `<div class="p-line">${escapeHtml(l) || '&nbsp;'}</div>`).join('')}</div>`
+        }
+        const label = ({ plaintext: 'TEXT', markdown: 'MARKDOWN', html: 'HTML', csv: 'CSV', list: 'LIST', json: 'JSON' })[type] || 'TEXT'
+        return `<div class="p-card"><div class="p-head"><span class="p-badge">${label}</span><span>${escapeHtml(panel.title || '看板')}</span></div><div class="p-body">${inner}</div></div>`
+      }
 
       function PanelCard({ panel, onClose, onLayout }) {
         const [pos, setPos] = useState(() => panel.layout || { x: 0, y: 0, width: 460, height: 260 })
@@ -932,7 +1070,7 @@
         }
         const body = panel.template === 'custom'
           ? (panel.renderCode || `<pre>${escapeHtml(panel.content || '')}</pre>`)
-          : (PANEL_TEMPLATES[panel.template] || PANEL_TEMPLATES.status)(panel)
+          : renderPanelBody(panel)
         return h('div', {
           className: 'th-panel-card',
           style: { left: pos.x || 0, top: pos.y || 0, width: size.w, height: size.h },
@@ -949,7 +1087,36 @@
         )
       }
 
-      /** 团队看板浮窗：顶部标签始终含「看板」+全部 Agent；每页左右两区。 */
+      /** 自定义样式下拉框：完全用 div 渲染，不依赖原生 select。 */
+      function Dropdown({ value, options, onChange, placeholder }) {
+        const [open, setOpen] = useState(false)
+        const ref = useRef(null)
+        useEffect(() => {
+          if (!open) return
+          const close = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false) }
+          document.addEventListener('pointerdown', close)
+          return () => document.removeEventListener('pointerdown', close)
+        }, [open])
+        const current = options.find((o) => o.value === value)
+        return h('div', { className: 'th-dropdown', ref },
+          h('button', {
+            type: 'button', className: `th-dropdown-btn ${open ? 'open' : ''}`,
+            onClick: () => setOpen((v) => !v),
+          },
+            h('span', { className: value ? '' : 'th-dd-placeholder' }, current?.label || placeholder || ''),
+            h('span', { className: 'th-dd-arrow' }, open ? '▴' : '▾'),
+          ),
+          open ? h('div', { className: 'th-dropdown-menu' },
+            options.map((o) => h('button', {
+              type: 'button', key: o.value,
+              className: `th-dropdown-item ${o.value === value ? 'on' : ''}`,
+              onClick: () => { onChange(o.value); setOpen(false) },
+            }, o.label)),
+          ) : null,
+        )
+      }
+
+      /** 团队看板独立界面：顶部标签始终含「看板」+全部 Agent；每页左右两区。 */
       function TeamBoardPanel({ t, agents, onClose, refreshKey }) {
         const [panels, setPanels] = useState([])
         const [tab, setTab] = useState('__all__')
@@ -1018,17 +1185,20 @@
         const leftPane = tab === '__all__'
           ? h('div', { className: 'th-board-left' },
               h('div', { className: 'th-filter-bar' },
-                h('select', { className: 'th-input', value: filterAgent, onChange: (e) => setFilterAgent(e.target.value) },
-                  h('option', { value: '' }, t('filterAllAgents')),
-                  (agents || []).map((a) => h('option', { key: a.id, value: a.id }, a.name)),
-                ),
+                h(Dropdown, {
+                  value: filterAgent, onChange: setFilterAgent, placeholder: t('filterAllAgents'),
+                  options: [{ value: '', label: t('filterAllAgents') }, ...(agents || []).map((a) => ({ value: a.id, label: `${a.icon || '🤖'} ${a.name}` }))],
+                }),
                 h('input', { className: 'th-input', value: filterRecord, onChange: (e) => setFilterRecord(e.target.value), placeholder: t('filterRecord') }),
-                h('select', { className: 'th-input', value: filterTime, onChange: (e) => setFilterTime(e.target.value) },
-                  h('option', { value: 'all' }, t('filterTimeAll')),
-                  h('option', { value: 'today' }, t('filterToday')),
-                  h('option', { value: '7d' }, t('filter7d')),
-                  h('option', { value: '30d' }, t('filter30d')),
-                ),
+                h(Dropdown, {
+                  value: filterTime, onChange: setFilterTime,
+                  options: [
+                    { value: 'all', label: t('filterTimeAll') },
+                    { value: 'today', label: t('filterToday') },
+                    { value: '7d', label: t('filter7d') },
+                    { value: '30d', label: t('filter30d') },
+                  ],
+                }),
               ),
               h('div', { className: 'th-board-records' },
                 leftList.length ? leftList.map(recordItem) : h('div', { className: 'th-muted' }, t('noPanels')),
@@ -1041,10 +1211,11 @@
               ),
             )
 
-        return h('div', { className: 'th-board-panel th-board-wide' },
+        return h('div', { className: 'th-board-view' },
           h('div', { className: 'th-board-head' },
-            h('h3', null, t('teamBoard')),
-            h('button', { className: 'th-x', onClick: onClose }, '×'),
+            h('button', { className: 'th-btn', onClick: onClose }, `◀ ${t('backToHome')}`),
+            h('h3', null, `📋 ${t('teamBoard')}`),
+            h('span', { className: 'th-spacer' }),
           ),
           h('div', { className: 'th-board-tabs' },
             h('button', { className: `th-tab ${tab === '__all__' ? 'on' : ''}`, onClick: () => setTab('__all__') }, t('boardTab')),
@@ -1055,11 +1226,9 @@
           h('div', { className: 'th-board-columns' },
             leftPane,
             h('div', { className: 'th-board-right' },
-              shownPanels.length
-                ? h('div', { className: 'th-panel-stage' },
-                    shownPanels.map((p) => h(PanelCard, { key: p.id, panel: p, onClose: closePanel, onLayout: setLayout })),
-                  )
-                : h('div', { className: 'th-muted th-board-empty' }, t('stageEmpty')),
+              h('div', { className: 'th-panel-stage' },
+                shownPanels.map((p) => h(PanelCard, { key: p.id, panel: p, onClose: closePanel, onLayout: setLayout })),
+              ),
             ),
           ),
         )
@@ -1187,9 +1356,8 @@
         const [composer, setComposer] = useState(null)
         const [refreshing, setRefreshing] = useState(null)
         const [refreshBusy, setRefreshBusy] = useState(false)
-        const [boardOpen, setBoardOpen] = useState(false)
         const [logAgent, setLogAgent] = useState(undefined) // undefined=不显示, null=全部, 对象=某 Agent
-        const [view, setView] = useState('list') // 'list' 首页 | 'canvas' 团队画布 | 'settings' 设置页
+        const [view, setView] = useState('list') // 'list' 首页 | 'canvas' 团队画布 | 'board' 团队看板 | 'settings' 设置页
         const [presets, setPresets] = useState(null)
         const [boardKey, setBoardKey] = useState(0)
         const loadSettings = useCallback(async () => { try { setPresets((await api('/settings'))?.presets) } catch {} }, [])
@@ -1613,9 +1781,24 @@
             onSaved: () => loadSettings(),
           })
         }
+        // 团队看板作为独立界面（非弹窗），整屏展示；「团队看板」按钮进入/退出。
+        if (view === 'board') {
+          return h(TeamBoardPanel, {
+            t, agents, refreshKey: boardKey,
+            onClose: () => setView('canvas'),
+          })
+        }
 
         return h('div', { className: `th-root ${props.compact ? 'th-compact' : ''}` },
           h('div', { className: 'th-bar' },
+            // 回到首页按钮：统一文案「返回首页」，位置固定在顶部按钮区最左侧。
+            !overviewMode
+              ? h('button', {
+                  className: 'th-btn',
+                  title: t('backToHome'),
+                  onClick: () => { userNavigatedRef.current = true; setOverviewMode(true); setSelectedWsId(null) },
+                }, `◀ ${t('backToHome')}`)
+              : null,
             h('span', { className: 'th-title' }, h(HubIcon, { size: 18, active: true }), t('title')),
             h('span', { className: `th-ws-chip ${workspaceId ? 'bound' : ''}`, title: workspaceId || '' },
               h('svg', { width: 13, height: 13, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'aria-hidden': true },
@@ -1626,14 +1809,6 @@
             ),
             h('span', { className: 'th-sub' }, props.compact ? '' : `${agents.length} 个 Agent`),
             h('span', { className: 'th-spacer' }),
-            // 首页（画布列表）只保留首页按钮；画布专属按钮见下方 showCanvas 分支。
-            !overviewMode
-              ? h('button', {
-                  className: 'th-btn',
-                  title: t('backToList') || '返回画布列表',
-                  onClick: () => { userNavigatedRef.current = true; setOverviewMode(true); setSelectedWsId(null) },
-                }, `◀ ${t('backToList') || '列表'}`)
-              : null,
             props.compact ? h('button', {
               className: 'th-btn primary',
               title: t('expandCanvas') || '切回整个画布',
@@ -1652,7 +1827,7 @@
               h('button', { title: '放大', onClick: () => setZoomClamped(zoom + 0.1) }, '+'),
               h('button', { title: '重置', onClick: () => setZoomClamped(1) }, '⟳'),
             ) : null,
-            !overviewMode && !props.compact ? h('button', { className: `th-btn ${boardOpen ? 'primary' : ''}`, onClick: () => setBoardOpen((v) => !v) }, t('teamBoard')) : null,
+            !overviewMode && !props.compact ? h('button', { className: 'th-btn primary', onClick: () => setView('board') }, t('teamBoard')) : null,
             !overviewMode && !props.compact ? h('button', { className: 'th-btn', onClick: () => { refresh(); refreshRemoved() } }, t('refresh')) : null,
             !overviewMode && !props.compact ? h('button', { className: 'th-btn primary', onClick: () => setForm({}) }, t('newAgent')) : null,
             // 设置按钮：把界面切换为独立设置页（非弹窗）。
@@ -1708,7 +1883,6 @@
           form !== null ? h(AgentForm, { agent: form.id ? form : null, t, lang, catalog: permissionCatalog, presets, workspaceTitle, onClose: () => setForm(null), onSave: saveAgent }) : null,
           composer ? h(Composer, { agent: composer.agent, t, onClose: () => setComposer(null), onSend: (text, mode) => sendMessage(composer.agent, text, mode) }) : null,
           refreshing ? h(RefreshModal, { agent: refreshing, t, busy: refreshBusy, onClose: () => setRefreshing(null), onRun: (p) => runRefresh(refreshing, p) }) : null,
-          boardOpen ? h(TeamBoardPanel, { t, agents, refreshKey: boardKey, onClose: () => setBoardOpen(false) }) : null,
           logAgent !== undefined ? h(ToolLogPanel, { t, agent: logAgent, onClose: () => setLogAgent(undefined) }) : null,
         )
       }
@@ -1740,7 +1914,7 @@
           defaultRestorePrompt: '请从记忆中恢复之前的进度与待办，继续工作。',
           startRefresh: '开始刷新', refreshing: '正在刷新…',
           expandCanvas: '切回整个画布',
-          backToList: '画布列表', allWorkspaces: '全部工作区', expandCanvasShort: '全画布',
+          allWorkspaces: '全部工作区', expandCanvasShort: '全画布',
           canCreateAgent: '允许该 Agent 创建其他 Agent（硬约束）', canCreateAgentHint: '勾选后该 Agent 才可使用 team_hub_create_agent 工具；未勾选将被系统拦截。',
           defaultPermission: '会话默认权限', inheritPermission: '继承宿主默认', defaultPermissionHint: '新建/刷新该 Agent 的会话时，用宿主原生 /permission 命令设为该权限；与输入框权限选项一致。',
           contextLimit: '上下文上限自动刷新 (%)', contextLimitHint: '0 = 不自动刷新。达到该占用百分比且会话空闲时，自动「保存进度→刷新实例→恢复进度」。',
@@ -1770,7 +1944,7 @@
           defaultRestorePrompt: 'Resume your previous progress and TODOs from memory, then continue working.',
           startRefresh: 'Start refresh', refreshing: 'Refreshing…',
           expandCanvas: 'Back to full canvas',
-          backToList: 'Canvas list', allWorkspaces: 'All workspaces', expandCanvasShort: 'Full canvas',
+          allWorkspaces: 'All workspaces', expandCanvasShort: 'Full canvas',
           canCreateAgent: 'Allow this agent to create other agents (hard constraint)', canCreateAgentHint: 'Only when checked can this agent use the team_hub_create_agent tool; otherwise it is blocked by the system.',
           defaultPermission: 'Default session permission', inheritPermission: 'Inherit host default', defaultPermissionHint: 'When instantiating or refreshing this agent, set the session permission via the native /permission command; options match the composer.',
           contextLimit: 'Auto-refresh at context limit (%)', contextLimitHint: '0 = never. When usage reaches this percent and the session is idle, it saves progress, refreshes the instance, and restores progress.',

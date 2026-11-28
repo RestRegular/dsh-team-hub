@@ -234,7 +234,7 @@ function createStore() {
       return agentId ? list.filter((l) => l.agentId === agentId) : list.slice()
     },
     /** Agent 提交到看板的内容（按 Agent 标签页隔离，前端按 agentId 分组）。 */
-    submitPanel({ id, agentId, agentName, title, template, content, renderCode, layout }) {
+    submitPanel({ id, agentId, agentName, title, template, contentType, content, renderCode, layout }) {
       board.panels = Array.isArray(board.panels) ? board.panels : []
       const pid = id || randomUUID()
       const existing = id ? board.panels.find((p) => p.id === pid) : undefined
@@ -251,6 +251,8 @@ function createStore() {
         title: String(title ?? existing?.title ?? agentName ?? '面板').slice(0, 200),
         template: ['none', 'status', 'metrics', 'progress', 'custom'].includes(template)
           ? template : (existing?.template ?? 'none'),
+        contentType: ['plaintext', 'markdown', 'html', 'csv', 'list', 'json'].includes(contentType)
+          ? contentType : (existing?.contentType ?? 'plaintext'),
         content: String(content ?? existing?.content ?? '').slice(0, 20000),
         // Agent 自写渲染代码只做纯展示存储，不在此执行；前端用 sandbox iframe 或安全渲染。
         renderCode: String(renderCode ?? existing?.renderCode ?? '').slice(0, 20000),
@@ -597,7 +599,7 @@ function registerTools(ctx, store) {
     }),
     defineTool({
       name: 'team_hub_submit_panel',
-      description: 'Agent 提交看板内容：把数据/正文或自写渲染代码提交到画布上自己标签页的面板，前端按 Agent 分组展示。',
+      description: 'Agent 提交看板内容：把数据/正文或自写渲染代码提交到团队看板，前端按 contentType 自动美化渲染。',
       parameters: {
         name: { type: 'string', description: 'Agent 名称或 id（可选，默认用调用方）' },
         title: { type: 'string', description: '标签页标题（可选，缺省用 Agent 名称）' },
@@ -605,6 +607,11 @@ function registerTools(ctx, store) {
           type: 'string',
           enum: ['none', 'status', 'metrics', 'progress', 'custom'],
           description: '模板名，默认 none；custom 允许 Agent 自己写渲染代码。',
+        },
+        contentType: {
+          type: 'string',
+          enum: ['plaintext', 'markdown', 'html', 'csv', 'list', 'json'],
+          description: "内容类型，默认 plaintext。plaintext=纯文本自动美化；markdown=自动渲染 MD；html=自动渲染 HTML；csv=表格；list=列表；json=JSON 美化。",
         },
         content: { type: 'string', required: true, description: '提交的数据/正文' },
         renderCode: { type: 'string', description: 'Agent 自写的渲染代码（HTML/CSS/JS），当 template=custom 时使用；只做纯展示，前端会用 sandbox iframe 或安全渲染，不执行脚本。' },
@@ -632,11 +639,12 @@ function registerTools(ctx, store) {
           agentName: resolved.name,
           title: args.title || resolved.name,
           template,
+          contentType: args.contentType,
           content: args.content,
           renderCode: args.renderCode,
           layout: args.layout,
         })
-        return `面板内容已提交：${panel.title} (id=${panel.id}, template=${panel.template})。看板可见。`
+        return `面板内容已提交：${panel.title} (id=${panel.id}, 类型=${panel.contentType}, template=${panel.template})。团队看板可见。`
       },
     }),
   ]
