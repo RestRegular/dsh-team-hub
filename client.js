@@ -398,14 +398,23 @@
 .th-spot-content { flex:1 1 auto; min-height:0; overflow-y:auto; }
 .th-spot-body { height:100%; min-height:120px; overflow:hidden; background:var(--dsw-alias-bg-layer-2); }
 .th-spot-frame { width:100%; height:100%; border:0; display:block; background:#fff; }
+.th-spot-qtitle { display:flex; align-items:center; gap:5px; padding:4px 7px; font-size:10px; color:var(--dsw-alias-label-secondary); border-bottom:1px solid var(--dsw-alias-border-l1); background:var(--dsw-alias-bg-layer-2); }
+.th-spot-qtype { font-size:9px; font-weight:700; padding:1px 5px; border-radius:4px; background:var(--dsw-alias-state-warn-primary); color:var(--dsw-alias-bg-base); }
 .th-spot-q { padding:5px 7px; display:flex; flex-direction:column; gap:3px; }
 .th-spot-qitem { padding:3px 0; border-bottom:1px solid var(--dsw-alias-border-l1); }
 .th-spot-qheader { font-size:9px; font-weight:700; color:var(--dsw-alias-label-secondary); line-height:1.3; }
 .th-spot-question { font-size:11px; font-weight:600; color:var(--dsw-alias-label-primary); line-height:1.3; }
 .th-spot-detail { font-size:10px; color:var(--dsw-alias-label-secondary); line-height:1.3; white-space:pre-wrap; word-break:break-word; }
-.th-spot-option { display:flex; align-items:flex-start; gap:4px; font-size:10.5px; color:var(--dsw-alias-label-primary); cursor:pointer !important; padding:1px 0; line-height:1.3; }
-.th-spot-option input { margin:0; flex:0 0 auto; }
-.th-spot-actions { display:flex; gap:4px; flex-wrap:wrap; margin-top:2px; }
+.th-spot-options { display:flex; flex-direction:column; gap:3px; margin-top:3px; }
+.th-spot-option { display:flex; align-items:center; gap:6px; width:100%; text-align:left; appearance:none; border:1px solid var(--dsw-alias-border-l2); border-radius:6px; background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); font-size:10.5px; font-family:inherit; cursor:pointer !important; padding:5px 7px; line-height:1.35; transition:all .14s ease; }
+.th-spot-option:hover { border-color:var(--dsw-alias-brand-primary); background:var(--dsw-alias-interactive-bg-hover); }
+.th-spot-option.on { border-color:var(--dsw-alias-brand-primary); background:color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, var(--dsw-alias-bg-layer-1)); }
+.th-spot-radio { flex:0 0 auto; width:11px; height:11px; border-radius:50%; border:1.5px solid var(--dsw-alias-label-secondary); position:relative; }
+.th-spot-radio.on { border-color:var(--dsw-alias-brand-primary); }
+.th-spot-radio.on::after { content:''; position:absolute; inset:2px; border-radius:50%; background:var(--dsw-alias-brand-primary); }
+.th-spot-option-label { flex:0 0 auto; font-weight:600; }
+.th-spot-option-desc { flex:1 1 auto; color:var(--dsw-alias-label-secondary); font-size:9.5px; }
+.th-spot-actions { display:flex; gap:4px; flex-wrap:wrap; margin-top:3px; }
 .th-spot-actions .th-btn { flex:1 1 auto; min-width:60px; padding:4px 8px; font-size:11px; }
 .th-card-spot textarea.th-spot-input { min-height:36px; padding:5px 7px; line-height:1.3; }
 .th-spot-empty { padding:8px; text-align:center; font-size:10px; color:var(--dsw-alias-label-secondary); }
@@ -728,6 +737,22 @@
           window.addEventListener('pointermove', move)
           window.addEventListener('pointerup', up)
         }
+        // 新出现的问题/审批标签自动切过去（阻塞式提问需要用户立刻看到）。
+        const seenKeysRef = useRef(null)
+        useEffect(() => {
+          const keys = list.map((t) => t.key)
+          if (seenKeysRef.current === null) {
+            // 首次挂载：有交互型标签就默认选中它，否则沿用第一个。
+            const interactive = list.find((t) => t.kind === 'question' || t.kind === 'approval')
+            seenKeysRef.current = keys
+            if (interactive) setActiveKey(interactive.key)
+            return
+          }
+          const fresh = keys.filter((k) => !seenKeysRef.current.includes(k))
+          seenKeysRef.current = keys
+          const freshTab = list.find((t) => fresh.includes(t.key) && (t.kind === 'question' || t.kind === 'approval'))
+          if (freshTab) setActiveKey(freshTab.key)
+        }, [list.map((t) => t.key).join(',')])
         const cur = list.find((t) => t.key === activeKey) || list[0] || null
         const effectiveKey = cur?.key || null
         const selected = list.find((t) => t.key === effectiveKey) || list[0] || null
@@ -751,6 +776,10 @@
             }, ({ content: '内容', question: '❓', approval: '🔒' })[tab.kind] || tab.kind)),
           ),
           selected ? h('div', { className: 'th-spot-content' },
+            h('div', { className: 'th-spot-qtitle' },
+              h('span', { className: 'th-spot-qtype' }, ({ content: '内容', question: '提问', approval: '审批' })[selected.kind] || ''),
+              h('span', null, selected.panel.title || '即时信息'),
+            ),
             selected.kind === 'approval'
               ? h('div', { className: 'th-spot-q' },
                   h('div', { className: 'th-spot-question' }, (selected.panel.questions || [])[0]?.question || '审批请求'),
@@ -772,23 +801,31 @@
                       q.header ? h('div', { className: 'th-spot-qheader' }, q.header) : null,
                       h('div', { className: 'th-spot-question' }, q.question),
                       q.detail ? h('div', { className: 'th-spot-detail' }, q.detail) : null,
-                      (q.options || []).map((o) => h('label', { key: o.label, className: 'th-spot-option' },
-                        h('input', {
-                          type: q.multiSelect ? 'checkbox' : 'radio',
-                          name: 'thq-' + selected.panel.id + '-' + q.id,
-                          checked: q.multiSelect
-                            ? ((draft[q.id]?.selected || []).includes(o.label))
-                            : (draft[q.id]?.selected === o.label),
-                          onChange: () => {
-                            const v = draft[q.id] || {}
-                            if (q.multiSelect) {
-                              const cur = v.selected || []
-                              setDraftFor(q.id, { selected: cur.includes(o.label) ? cur.filter((x) => x !== o.label) : [...cur, o.label] })
-                            } else setDraftFor(q.id, { selected: o.label })
-                          },
-                        }),
-                        h('span', null, o.label + (o.description ? ` — ${o.description}` : '')),
-                      )),
+                      (q.options || []).length
+                        ? h('div', { className: 'th-spot-options' }, (q.options || []).map((o) => {
+                            const picked = q.multiSelect
+                              ? ((draft[q.id]?.selected || []).includes(o.label))
+                              : (draft[q.id]?.selected === o.label)
+                            return h('button', {
+                              key: o.label, type: 'button',
+                              className: `th-spot-option ${picked ? 'on' : ''}`,
+                              onClick: () => {
+                                const v = draft[q.id] || {}
+                                if (q.multiSelect) {
+                                  const cur = v.selected || []
+                                  setDraftFor(q.id, { selected: cur.includes(o.label) ? cur.filter((x) => x !== o.label) : [...cur, o.label] })
+                                } else {
+                                  // 单选再点一次已选项 = 取消勾选。
+                                  setDraftFor(q.id, { selected: v.selected === o.label ? '' : o.label })
+                                }
+                              },
+                            },
+                              h('span', { className: `th-spot-radio ${picked ? 'on' : ''}` }),
+                              h('span', { className: 'th-spot-option-label' }, o.label),
+                              o.description ? h('span', { className: 'th-spot-option-desc' }, o.description) : null,
+                            )
+                          }))
+                        : null,
                       q.input ? h('textarea', {
                         className: 'th-textarea th-sm th-spot-input', placeholder: '输入回答…',
                         value: draft[q.id]?.custom || '',
