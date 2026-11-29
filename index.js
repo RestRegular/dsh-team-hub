@@ -269,8 +269,10 @@ function createStore() {
               input: q?.input === true, // 允许自由文本输入（输入框）
             })) : [])
           : undefined,
-        blocking: qType === 'question' ? blocking === true : false,
-        timeoutMs: qType === 'question' && Number.isFinite(timeoutMs) ? Math.min(Math.max(timeoutMs, 1000), 3_600_000) : undefined,
+        // question/approval 都支持 blocking：approval 的阻塞语义是「提交后立即结束本轮、禁用卡片操作，
+        // 用户提交审批后以带结果的新消息继续」，不在 Host 侧等待（与 question 的 pendingAsks 等待不同）。
+        blocking: ['question', 'approval'].includes(qType) ? blocking === true : false,
+        timeoutMs: ['question', 'approval'].includes(qType) && Number.isFinite(timeoutMs) ? Math.min(Math.max(timeoutMs, 1000), 3_600_000) : undefined,
         source: source === 'approvalWatcher' ? 'approvalWatcher' : (existing?.source ?? undefined),
         updatedAt: Date.now(),
         createdAt: existing?.createdAt ?? Date.now(),
@@ -813,6 +815,24 @@ function mountApi(ctx, store) {
             store.removePanel(body.id)
             return writeJson(res, { ok: true, value: true })
           }
+          // 审批裁决（插件工具审批卡）：把「允许/拒绝」结果作为一条新消息发给目标 Agent，
+          // 让它在新一轮里据此继续；再移除审批卡。系统审批不走这里（它们由原生 UI 处理）。
+          if (path === '/panel/judge' && method === 'POST') {
+            const body = await readBody(req)
+            const panel = store.findPanel(body.id)
+            if (!panel) return writeJson(res, { ok: false, error: { message: '审批卡不存在或已被移除' } }, 404)
+            const agent = panel.agentId && store.findAgent(panel.agentId)
+            const outcome = body.outcome === 'allowed-once' ? '允许' : (body.outcome === 'rejected' ? '拒绝' : String(body.outcome || '拒绝'))
+            const q = (panel.questions || [])[0] || {}
+            const reason = body.reason ? String(body.reason).slice(0, 2000) : ''
+            if (agent?.sessionId) {
+              const text = `【审批结果】${q.question || panel.title || '审批请求'}：${outcome}${reason ? `\n补充说明：${reason}` : ''}`
+              // 上一轮已被 concludeTurn 结束，这里用 queue=followup 开新一轮让 Agent 继续，而非 steer 当前轮。
+              try { await sessionPrompt(ctx, agent, text, 'queue') } catch (error) { warn('审批结果消息发送失败:', error?.message) }
+            }
+            store.removePanel(body.id)
+            return writeJson(res, { ok: true, value: true })
+          }
           return writeJson(res, { ok: false, error: { message: '未知接口' } }, 404)
         } catch (error) {
           writeJson(res, { ok: false, error: { message: error?.message || String(error) } }, 500)
@@ -956,7 +976,7 @@ function registerTools(ctx, store) {
     }),
     defineTool({
       name: 'team_hub_submit_panel',
-      description: '以本会话绑定的 Agent 身份提交或更新内容：默认提交到团队看板（长期留存），也可提交到本 Agent 卡片右侧即时信息区。contentType=question 可提交「问题+选项/输入框」让用户回答：blocking=true 时本工具会等待用户回答并把结果作为返回值（同步得到答案）；blocking=false（默认）时立即返回，用户回答后以插话形式反馈给本 Agent。带 id 时更新自己已提交的那条记录。',
+      description: '以本会话绑定的 Agent 身份提交或更新内容：默认提交到团队看板（长期留存），也可提交到本 Agent 卡片右侧即时信息区。contentType=question 可提交「问题+选项/输入框」让用户回答：blocking=true 时本工具会等待用户回答并把结果作为返回值（同步得到答案）；blocking=false（默认）时立即返回，用户回答后以插话形式反馈给本 Agent。contentType=approval 可提交审批卡（配合 questions）：blocking=true 时提交后立即结束本轮，卡片存在期间禁用该 Agent 的发消息/刷新，用户在卡片点允许/拒绝后以带审批结果的新消息继续任务；blocking=false 为非阻塞审批。带 id 时更新自己已提交的那条记录。',
       parameters: {
         location: {
           type: 'string', enum: ['board', 'agentCard'],
@@ -1001,7 +1021,7 @@ function registerTools(ctx, store) {
           },
           description: 'contentType=question 时的问题列表（1~20 个）。',
         },
-        blocking: { type: 'boolean', description: '仅 question 有效：true=等待用户回答并把答案作为本工具返回值（可同步得到结果）；false=默认，立即返回，用户回答后以插话形式反馈给本 Agent。' },
+        blocking: { type: 'boolean', description: 'question：true=等待用户回答并把答案作为本工具返回值，false=默认立即返回、回答后插话反馈。approval：true=提交后立即结束本轮、卡片存在期间禁用发消息/刷新、用户裁决后以带结果的新消息继续；false=非阻塞审批。' },
         timeoutMs: { type: 'number', description: 'blocking=true 时的最长等待毫秒数（默认 300000=5 分钟，上限 3600000）。超时后自动移除卡片并返回超时提示。' },
         renderCode: { type: 'string', description: 'Agent 自写的渲染代码（HTML/CSS/JS），当 template=custom 时使用；只做纯展示，前端会用 sandbox iframe 或安全渲染，不执行脚本。' },
         layout: {
@@ -1044,6 +1064,12 @@ function registerTools(ctx, store) {
           timeoutMs: args.timeoutMs ?? 300000,
         })
         const where = panel.location === 'agentCard' ? 'Agent 卡片即时信息区' : '团队看板'
+        // 阻塞式审批：提交卡片后立即结束本轮、不等待结果；卡片存在期间前端禁用发消息/刷新，
+        // 用户在卡片上点允许/拒绝后由 /panel/judge 发一条带结果的新消息继续任务。
+        if (panel.contentType === 'approval' && panel.blocking) {
+          try { exec?.concludeTurn?.() } catch {}
+          return `审批请求已提交到 ${where}（id=${panel.id}），本轮已结束。请在卡片上选择「允许」或「拒绝」，结果将作为新消息继续任务。`
+        }
         // 阻塞式问题：等待用户在卡片上回答（或超时），把答案作为工具返回值。
         if (panel.contentType === 'question' && panel.blocking) {
           const answer = await new Promise((resolve) => {

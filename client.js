@@ -866,15 +866,45 @@
           ),
           selected ? h('div', { className: 'th-spot-content' },
             selected.kind === 'approval'
-              ? h('div', { className: 'th-spot-q' },
-                  h('div', { className: 'th-spot-question' }, (selected.panel.questions || [])[0]?.question || '审批请求'),
-                  (selected.panel.questions || [])[0]?.detail
-                    ? h('div', { className: 'th-spot-detail' }, selected.panel.questions[0].detail) : null,
-                  h('div', { className: 'th-spot-actions' },
-                    h('button', { className: 'th-btn primary', onClick: () => onJump?.() }, '跳到会话审批'),
-                  ),
-                  h('div', { className: 'th-spot-note' }, '只读镜像：请在会话界面完成审批，本卡片不提供批准/拒绝按钮'),
-                )
+              ? (() => {
+                  // 两类审批卡：source==='approvalWatcher' 是系统审批镜像，只能跳到会话用原生 UI 裁决；
+                  // 其余是插件工具提交的审批卡，可在此点允许/拒绝，结果作为新消息继续任务。
+                  const p = selected.panel || {}
+                  const systemApproval = p.source === 'approvalWatcher'
+                  const reason = draft['__approval_reason'] || ''
+                  return h('div', { className: 'th-spot-q' },
+                    h('div', { className: 'th-spot-question' }, (p.questions || [])[0]?.question || '审批请求'),
+                    (p.questions || [])[0]?.detail
+                      ? h('div', { className: 'th-spot-detail' }, p.questions[0].detail) : null,
+                    systemApproval
+                      ? h('div', null,
+                          h('div', { className: 'th-spot-actions' },
+                            h('button', { className: 'th-btn primary', onClick: () => onJump?.() }, '跳到会话审批'),
+                          ),
+                          h('div', { className: 'th-spot-note' }, '系统审批：请在会话界面完成审批'),
+                        )
+                      : h('div', null,
+                          p.blocking
+                            ? h('div', { className: 'th-spot-note' }, '阻塞中：请选择允许/拒绝后任务才会继续')
+                            : null,
+                          h('input', {
+                            className: 'th-input th-sm th-spot-input', placeholder: '补充说明（可选）',
+                            value: reason, onChange: (e) => setDraftFor('__approval_reason', e.target.value),
+                            style: { marginBottom: 6 },
+                          }),
+                          h('div', { className: 'th-spot-actions' },
+                            h('button', {
+                              className: 'th-btn primary',
+                              onClick: () => onJudge?.('allowed-once', reason, p),
+                            }, '允许'),
+                            h('button', {
+                              className: 'th-btn danger',
+                              onClick: () => onJudge?.('rejected', reason, p),
+                            }, '拒绝'),
+                          ),
+                        ),
+                  )
+                })()
               : (selected.kind === 'question' || selected.kind === 'ask')
                 ? (() => {
                     const qs = questionsOf(selected)
@@ -948,6 +978,9 @@
         const sid = agent.sessionId
         const extra = sid ? (notices[sid] || []) : []
         const all = [...feed, ...extra.map((n) => ({ kind: n.kind, text: n.text, seq: n.ts }))]
+        // 存在未裁决的阻塞审批卡（插件工具提交、非系统镜像）时，禁用「发消息」「刷新实例」，
+        // 直到用户在卡片上点允许/拒绝（/panel/judge 移除卡后自动恢复）。
+        const blocked = (cardSpot || []).some((t) => t.kind === 'approval' && t.panel && t.panel.blocking && t.panel.source !== 'approvalWatcher')
         return h('div', {
           className: `th-node th-enter ${active ? 'th-node-active' : ''}`,
           style: { transform: `translate(${agent.x}px, ${agent.y}px)` },
@@ -998,12 +1031,12 @@
                 )
               : h('div', null,
                   h('div', { className: 'th-foot' },
-                    h('button', { className: 'th-btn primary', onClick: () => onMessage(agent) }, '发消息'),
+                    h('button', { className: 'th-btn primary', disabled: blocked, title: blocked ? '请先完成阻塞审批' : undefined, onClick: () => onMessage(agent) }, '发消息'),
                     h('button', { className: 'th-btn', onClick: () => onOpen(agent) }, '打开会话'),
                     h('button', { className: 'th-btn', onClick: () => onLogs(agent) }, '实例信息'),
                   ),
                   h('div', { className: 'th-foot' },
-                    h('button', { className: 'th-btn', onClick: () => onRefresh(agent) }, '刷新实例'),
+                    h('button', { className: 'th-btn', disabled: blocked, title: blocked ? '请先完成阻塞审批' : undefined, onClick: () => onRefresh(agent) }, '刷新实例'),
                     h('button', { className: 'th-btn', onClick: () => onEdit(agent) }, '编辑'),
                     h('button', { className: 'th-btn danger', onClick: () => onRemove(agent) }, '移除'),
                   ),
@@ -1032,7 +1065,7 @@
             ? h(SpotCard, {
                 tabs: cardSpot, approvalMode, scale: spotScale, sizeKey: agent.id,
                 onAnswer: onSpotAnswer, onDismiss: onSpotDismiss,
-                onJudge: (outcome) => { onJudge?.(outcome); const at = (cardSpot || []).find((t) => t.kind === 'approval'); if (at) onSpotDismiss?.(at.panel) },
+                onJudge: (outcome, reason, panel) => onJudge?.(outcome, reason, panel),
                 onJump: onJumpApproval,
               })
             : null,
@@ -2979,7 +3012,17 @@
                     api('/panel/dismiss', { method: 'POST', body: { id: panel.id } })
                       .then(() => refreshAll()).catch((e) => notify(`跳过失败: ${e.message}`))
                   },
-                  onJudge: (outcome) => judgeApproval(a.sessionId, outcome),
+                  onJudge: (outcome, reason, panel) => {
+                    // 插件工具审批卡：调用 /panel/judge 发带结果的新消息并移除卡；系统审批不走这里。
+                    if (panel && panel.id) {
+                      api('/panel/judge', { method: 'POST', body: { id: panel.id, outcome, reason } })
+                        .then(() => { notify(outcome === 'allowed-once' ? '已批准，结果已发送给 Agent' : '已拒绝，结果已发送给 Agent'); refreshAll() })
+                        .catch((e) => notify(`审批提交失败: ${e.message}`))
+                      return
+                    }
+                    // 兜底：无 panel（旧调用）走原生审批 resolver。
+                    judgeApproval(a.sessionId, outcome)
+                  },
                   onJumpApproval: () => { if (a.sessionId) { openInSplit(a); notify('已跳到会话，请在对话区完成审批') } },
                   onPanelClick: openPanelFromCard,
                   onPanelDismiss: dismissPanelFromCard,
