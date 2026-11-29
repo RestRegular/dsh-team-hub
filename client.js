@@ -482,6 +482,11 @@
 .th-card-spot input, .th-card-spot textarea { cursor:text !important; }
 .th-spot-resize { position:absolute; right:0; bottom:0; width:14px; height:14px; cursor:nwse-resize !important; z-index:3; background:linear-gradient(135deg, transparent 45%, var(--dsw-alias-state-warn-primary) 45%, var(--dsw-alias-state-warn-primary) 60%, transparent 60%, transparent 72%, var(--dsw-alias-state-warn-primary) 72%, var(--dsw-alias-state-warn-primary) 86%, transparent 86%); opacity:.6; }
 .th-spot-resize:hover { opacity:1; }
+.th-spot-close { appearance:none; flex:0 0 auto; border:0; background:transparent; color:var(--dsw-alias-label-secondary); font-size:13px; line-height:1; padding:1px 4px; border-radius:4px; cursor:pointer !important; font-family:inherit; }
+.th-spot-close:hover { background:var(--dsw-alias-interactive-bg-hover); color:var(--dsw-alias-state-error-primary); }
+.th-spot-collapsed { position:absolute; left:calc(100% + 10px); top:0; display:inline-flex; align-items:center; gap:4px; appearance:none; border:1px solid var(--dsw-alias-state-warn-primary); background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-secondary); border-radius:14px; padding:4px 9px; font-size:10px; font-family:inherit; cursor:pointer !important; white-space:nowrap; box-shadow:0 3px 10px rgba(0,0,0,.14); }
+.th-spot-collapsed:hover { color:var(--dsw-alias-state-warn-primary); }
+.th-spot-collapsed-count { display:inline-flex; align-items:center; justify-content:center; min-width:15px; height:15px; padding:0 4px; border-radius:8px; background:var(--dsw-alias-state-warn-primary); color:var(--dsw-alias-bg-base); font-size:9px; font-weight:700; }
 .th-card { position:relative; width:236px; border:1px solid var(--dsw-alias-border-l2); border-radius:14px; background:var(--dsw-alias-bg-layer-1); box-shadow:0 6px 22px rgba(0,0,0,.14); overflow:hidden; transition:box-shadow .18s ease, border-color .18s ease; }
 .th-card:hover { box-shadow:0 10px 32px rgba(0,0,0,.22); border-color:var(--dsw-alias-brand-primary); }
 /* 当前会话对应的 Agent 卡片：加粗高亮边框 + 外发光，突出显示 */
@@ -768,6 +773,7 @@
         const [activeKey, setActiveKey] = useState(null)
         const [draft, setDraft] = useState({})
         const [qPage, setQPage] = useState(0) // 多问题分页：一页一题
+        const [closed, setClosed] = useState(false) // 手动关闭；新内容来自动重开
         // 尺寸按 Agent 持久化，默认 210x230；拖拽右下角改宽高，屏幕位移除以缩放换算世界坐标。
         const [size, setSize] = useState(() => {
           try {
@@ -810,7 +816,8 @@
           }
           const fresh = keys.filter((k) => !seenKeysRef.current.includes(k))
           seenKeysRef.current = keys
-          const freshTab = list.find((t) => fresh.includes(t.key) && (t.kind === 'question' || t.kind === 'approval'))
+          if (fresh.length) setClosed(false) // 新提交自动重开，避免漏看
+          const freshTab = list.find((t) => fresh.includes(t.key) && (t.kind === 'question' || t.kind === 'approval' || t.kind === 'ask'))
           if (freshTab) setActiveKey(freshTab.key)
         }, [list.map((t) => t.key).join(',')])
         const cur = list.find((t) => t.key === activeKey) || list[0] || null
@@ -827,9 +834,19 @@
           onAnswer?.(selected.panel || selected, answers)
         }
         const canTakeover = approvalMode === 'takeover' || approvalMode === 'mirrorTakeover'
+        if (closed) {
+          return h('button', {
+            className: 'th-spot-collapsed', title: '展开即时信息',
+            onClick: () => setClosed(false),
+          }, '⚡ 即时信息', list.length ? h('span', { className: 'th-spot-collapsed-count' }, list.length) : null)
+        }
         return h('div', { className: 'th-card-spot', title: '即时信息（拖动右下角调整大小）',
           style: { width: size.w, height: size.h } },
           h('div', { className: 'th-spot-tabs' },
+            h('button', {
+              type: 'button', className: 'th-spot-close', title: '关闭（新内容会自动展开）',
+              onClick: () => setClosed(true),
+            }, '×'),
             list.map((tab) => h('button', {
               key: tab.key,
               className: `th-spot-tab ${selected?.key === tab.key ? 'on' : ''}`,
