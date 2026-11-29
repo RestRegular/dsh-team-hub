@@ -514,8 +514,9 @@
 .th-setting-block .th-hint { flex:0 0 100%; margin:0; }
 .th-field-label { font-size:12px; font-weight:650; color:var(--dsw-alias-label-primary); }
 /* 会话标题旁「创建Agent」按钮 */
-.th-create-agent-btn { appearance:none; border:1px solid var(--dsw-alias-border-l2); background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-brand-primary); border-radius:7px; padding:3px 8px; font-size:11px; font-weight:650; font-family:inherit; white-space:nowrap; cursor:pointer; transition:all .16s ease; }
-.th-create-agent-btn:hover { background:color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, var(--dsw-alias-bg-layer-2)); border-color:var(--dsw-alias-brand-primary); }
+.th-create-agent-btn { appearance:none; display:inline-flex; align-items:center; gap:4px; border:1px solid var(--dsw-alias-border-l2); background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-primary); border-radius:7px; padding:3px 7px; font-size:11px; font-weight:400; font-family:inherit; white-space:nowrap; cursor:pointer; transition:all .16s ease; }
+.th-create-agent-btn:hover { background:var(--dsw-alias-interactive-bg-hover); border-color:var(--dsw-alias-brand-primary); color:var(--dsw-alias-brand-primary); }
+.th-create-agent-btn svg { flex:0 0 auto; }
 .th-create-agent-btn.done { color:var(--dsw-alias-state-success-primary, var(--dsw-alias-brand-primary)); border-color:var(--dsw-alias-state-success-primary, var(--dsw-alias-brand-primary)); }
 /* 从会话创建 Agent 弹窗 */
 .th-create-modal { width:min(520px, 94vw); }
@@ -1437,11 +1438,19 @@
       function CreateAgentHeaderButton({ sessionId }) {
         const [open, setOpen] = useState(false)
         const [done, setDone] = useState(false)
+        const addIcon = h('svg', {
+          width: 13, height: 13, viewBox: '0 0 24 24', fill: 'none',
+          stroke: 'currentColor', 'stroke-width': 1.7, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': true,
+        },
+          h('path', { d: 'M16 19v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 17.5V19' }),
+          h('circle', { cx: 10, cy: 7.5, r: 3.2 }),
+          h('path', { d: 'M18 8v6M15 11h6' }),
+        )
         const btn = h('button', {
           type: 'button', className: `th-create-agent-btn ${done ? 'done' : ''}`,
           title: '根据当前会话内容创建一个 Agent',
           onClick: () => { setDone(false); setOpen(true) },
-        }, done ? '✓ 已创建' : '＋ 创建Agent')
+        }, done ? [h('span', null, '✓'), h('span', null, '已创建')] : [addIcon, h('span', null, '创建Agent')])
         if (!open) return btn
         return h('span', null, btn,
           h(CreateAgentModal, {
