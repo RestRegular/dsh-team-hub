@@ -249,7 +249,19 @@
       // 审批接管 resolver 放在工厂闭包层：主面板与右侧栏画布会各挂载一个 TeamHubPage，
       // 接管 waterfall 的实例与显示卡片的实例可能不是同一个，必须共享这张表。
       const approvalResolvers = new Map()
-      function useRemoteNotices(ctx, modeRef) {
+      // 系统 ask（user-questions/request）待答状态也放工厂层：主面板与右侧栏各注册一个 $on，
+      // waterfall 只有第一个监听器收到事件，待答必须共享，不能放单个组件 state。
+      const askState = new Map() // sid -> { questions, resolve }
+      const askSubscribers = new Set()
+      const emitAsk = () => { for (const fn of askSubscribers) fn() }
+      function answerAsk(sid, answers) {
+        const st = askState.get(sid)
+        if (!st) return
+        askState.delete(sid)
+        emitAsk()
+        st.resolve({ answers })
+      }
+      function useRemoteNotices(ctx, modeRef, askModeRef) {
         const [notices, setNotices] = useState({})
         const resolvers = { current: approvalResolvers }
         useEffect(() => {
@@ -284,9 +296,43 @@
               }
             })
           }
+          // 系统 ask：镜像/接管三策略，与审批一致；接管时返回 {answers} 而不是 next()。
+          const onQuestion = (request, next) => {
+            const sid = sidOf(request)
+            const mode = askModeRef?.current || 'mirror'
+            if (!sid) return next()
+            const questions = (request.questions || []).map((q) => ({
+              id: String(q.id || Math.random().toString(36).slice(2)),
+              question: String(q.question || ''),
+              detail: q.detail === undefined ? undefined : String(q.detail),
+              header: q.header === undefined ? undefined : String(q.header),
+              options: Array.isArray(q.options) ? q.options.map((o) => ({ label: String(o.label || ''), description: o.description === undefined ? undefined : String(o.description) })) : undefined,
+              multiSelect: q.multiSelect === true,
+              input: true, // 系统 ask 统一给输入框（原生也支持 custom）
+            }))
+            // 镜像模式：只记录到气泡通知，交还原生 UI。
+            push('question', request)
+            if (mode !== 'takeover' && mode !== 'mirrorTakeover') return next()
+            return new Promise((resolve) => {
+              let done = false
+              const settle = (answers) => {
+                if (done) return
+                done = true
+                askState.delete(sid)
+                emitAsk()
+                resolve({ answers })
+              }
+              askState.set(sid, { questions, resolve: settle })
+              emitAsk()
+              if (request.signal) {
+                if (request.signal.aborted) settle([])
+                else request.signal.addEventListener('abort', () => settle([]), { once: true })
+              }
+            })
+          }
           try {
             const offA = ctx.remote.$on('approval/request', onApproval)
-            const offQ = ctx.remote.$on('user-questions/request', (p, next) => { push('question', p); return next() })
+            const offQ = ctx.remote.$on('user-questions/request', onQuestion)
             return () => { offA?.(); offQ?.() }
           } catch (err) { console.warn('[team-hub] remote notices:', err?.message) }
         }, [ctx])
@@ -295,6 +341,16 @@
           if (r) r(outcome)
         }, [])
         return { notices, judgeApproval }
+      }
+      /** 订阅工厂级系统 ask 状态：返回当前所有待答 ask，变化即重渲染。 */
+      function useAskState() {
+        const [, force] = useState(0)
+        useEffect(() => {
+          const fn = () => force((v) => v + 1)
+          askSubscribers.add(fn)
+          return () => askSubscribers.delete(fn)
+        }, [])
+        return Array.from(askState.entries()).map(([sid, st]) => ({ sid, ...st }))
       }
 
       /* ----------------------------------------------------------- 图标 */
@@ -405,6 +461,9 @@
 .th-spot-qheader { font-size:9px; font-weight:700; color:var(--dsw-alias-label-secondary); line-height:1.3; }
 .th-spot-question { font-size:11px; font-weight:600; color:var(--dsw-alias-label-primary); line-height:1.3; }
 .th-spot-detail { font-size:10px; color:var(--dsw-alias-label-secondary); line-height:1.3; white-space:pre-wrap; word-break:break-word; }
+.th-spot-pager { display:flex; align-items:center; justify-content:center; gap:6px; font-size:10px; color:var(--dsw-alias-label-secondary); padding-bottom:3px; border-bottom:1px solid var(--dsw-alias-border-l1); }
+.th-spot-pager button { appearance:none; border:1px solid var(--dsw-alias-border-l2); background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); border-radius:5px; width:20px; height:18px; line-height:1; cursor:pointer; font-size:12px; }
+.th-spot-pager button:disabled { opacity:.35; cursor:not-allowed; }
 .th-spot-options { display:flex; flex-direction:column; gap:3px; margin-top:3px; }
 .th-spot-option { display:flex; align-items:center; gap:6px; width:100%; text-align:left; appearance:none; border:1px solid var(--dsw-alias-border-l2); border-radius:6px; background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); font-size:10.5px; font-family:inherit; cursor:pointer !important; padding:5px 7px; line-height:1.35; transition:all .14s ease; }
 .th-spot-option:hover { border-color:var(--dsw-alias-brand-primary); background:var(--dsw-alias-interactive-bg-hover); }
@@ -708,6 +767,7 @@
         const list = tabs || []
         const [activeKey, setActiveKey] = useState(null)
         const [draft, setDraft] = useState({})
+        const [qPage, setQPage] = useState(0) // 多问题分页：一页一题
         // 尺寸按 Agent 持久化，默认 210x230；拖拽右下角改宽高，屏幕位移除以缩放换算世界坐标。
         const [size, setSize] = useState(() => {
           try {
@@ -757,13 +817,14 @@
         const effectiveKey = cur?.key || null
         const selected = list.find((t) => t.key === effectiveKey) || list[0] || null
         const setDraftFor = (qid, patch) => setDraft((d) => ({ ...d, [qid]: { ...(d[qid] || {}), ...patch } }))
+        const questionsOf = (tab) => (tab.kind === 'ask' ? tab.questions : (tab.panel?.questions || []))
         const submitQuestion = () => {
-          if (!selected || selected.kind !== 'question') return
-          const answers = (selected.panel.questions || []).map((q) => {
+          if (!selected || (selected.kind !== 'question' && selected.kind !== 'ask')) return
+          const answers = questionsOf(selected).map((q) => {
             const v = draft[q.id] || {}
             return { id: q.id, selected: Array.isArray(v.selected) ? v.selected : (v.selected ? [v.selected] : []), custom: v.custom || '' }
           })
-          onAnswer?.(selected.panel, answers)
+          onAnswer?.(selected.panel || selected, answers)
         }
         const canTakeover = approvalMode === 'takeover' || approvalMode === 'mirrorTakeover'
         return h('div', { className: 'th-card-spot', title: '即时信息（拖动右下角调整大小）',
@@ -772,13 +833,13 @@
             list.map((tab) => h('button', {
               key: tab.key,
               className: `th-spot-tab ${selected?.key === tab.key ? 'on' : ''}`,
-              onClick: () => setActiveKey(tab.key),
-            }, ({ content: '内容', question: '❓', approval: '🔒' })[tab.kind] || tab.kind)),
+              onClick: () => { setActiveKey(tab.key); setQPage(0) },
+            }, ({ content: '内容', question: '❓', ask: '❔', approval: '🔒' })[tab.kind] || tab.kind)),
           ),
           selected ? h('div', { className: 'th-spot-content' },
             h('div', { className: 'th-spot-qtitle' },
-              h('span', { className: 'th-spot-qtype' }, ({ content: '内容', question: '提问', approval: '审批' })[selected.kind] || ''),
-              h('span', null, selected.panel.title || '即时信息'),
+              h('span', { className: 'th-spot-qtype' }, ({ content: '内容', question: '提问', ask: '系统提问', approval: '审批' })[selected.kind] || ''),
+              h('span', null, (selected.panel?.title) || (selected.kind === 'ask' ? '系统提问' : '即时信息')),
             ),
             selected.kind === 'approval'
               ? h('div', { className: 'th-spot-q' },
@@ -795,9 +856,19 @@
                     }, '拒绝') : null,
                   ),
                 )
-              : selected.kind === 'question'
-                ? h('div', { className: 'th-spot-q' },
-                    (selected.panel.questions || []).map((q) => h('div', { key: q.id, className: 'th-spot-qitem' },
+              : (selected.kind === 'question' || selected.kind === 'ask')
+                ? (() => {
+                    const qs = questionsOf(selected)
+                    const total = qs.length
+                    const page = Math.min(qPage, Math.max(0, total - 1))
+                    const q = qs[page]
+                    return h('div', { className: 'th-spot-q' },
+                    total > 1 ? h('div', { className: 'th-spot-pager' },
+                      h('button', { type: 'button', disabled: page <= 0, onClick: () => setQPage(Math.max(0, page - 1)) }, '‹'),
+                      h('span', null, `${page + 1} / ${total}`),
+                      h('button', { type: 'button', disabled: page >= total - 1, onClick: () => setQPage(Math.min(total - 1, page + 1)) }, '›'),
+                    ) : null,
+                    q ? h('div', { key: q.id, className: 'th-spot-qitem' },
                       q.header ? h('div', { className: 'th-spot-qheader' }, q.header) : null,
                       h('div', { className: 'th-spot-question' }, q.question),
                       q.detail ? h('div', { className: 'th-spot-detail' }, q.detail) : null,
@@ -831,12 +902,13 @@
                         value: draft[q.id]?.custom || '',
                         onChange: (e) => setDraftFor(q.id, { custom: e.target.value }),
                       }) : null,
-                    )),
+                    ) : null,
                     h('div', { className: 'th-spot-actions' },
                       h('button', { className: 'th-btn primary', onClick: submitQuestion }, '提交回答'),
-                      h('button', { className: 'th-btn', onClick: () => onDismiss?.(selected.panel) }, '跳过'),
+                      h('button', { className: 'th-btn', onClick: () => onDismiss?.(selected.panel || selected) }, '跳过'),
                     ),
-                  )
+                    )
+                  })()
                 : h('div', { className: 'th-spot-body' },
                     h('iframe', {
                       className: 'th-spot-frame', sandbox: 'allow-scripts', title: selected.panel.title || '即时信息',
@@ -1225,6 +1297,15 @@
                               key: v,
                               className: `th-btn ${(data?.settings?.approvalMode || 'mirror') === v ? 'primary' : ''}`,
                               onClick: () => setSetting('approvalMode', v),
+                            }, label)),
+                          ),
+                          h('div', { className: 'th-setting-block' },
+                            h('div', { className: 'th-field-label' }, t('askMode')),
+                            h('div', { className: 'th-hint' }, t('askModeHint')),
+                            [['mirror', t('approvalMirror')], ['takeover', t('approvalTakeover')], ['mirrorTakeover', t('approvalMirrorTakeover')]].map(([v, label]) => h('button', {
+                              key: v,
+                              className: `th-btn ${(data?.settings?.askMode || 'mirror') === v ? 'primary' : ''}`,
+                              onClick: () => setSetting('askMode', v),
                             }, label)),
                           ),
                           h('div', { className: 'th-setting-block' },
@@ -2270,7 +2351,10 @@
         useEffect(() => { loadSettings() }, [loadSettings])
         const approvalModeRef = useRef(settings.approvalMode || 'mirror')
         useEffect(() => { approvalModeRef.current = settings.approvalMode || 'mirror' }, [settings.approvalMode])
-        const { notices, judgeApproval } = useRemoteNotices(ctx, approvalModeRef)
+        const askModeRef = useRef(settings.askMode || 'mirror')
+        useEffect(() => { askModeRef.current = settings.askMode || 'mirror' }, [settings.askMode])
+        const { notices, judgeApproval } = useRemoteNotices(ctx, approvalModeRef, askModeRef)
+        const askList = useAskState()
         const permissionCatalog = usePermissionCatalog(ctx)
         const lang = String(navigator?.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en'
         const [pulses, setPulses] = useState([])
@@ -2864,13 +2948,22 @@
                   key: a.id, agent: a, ctx, notices, statusMap,
                   active: !!(props.compact && sidebarSessionId && a.sessionId === sidebarSessionId),
                   unreadPanels: unreadByAgent[a.id] || [],
-                  cardSpot: cardSpotByAgent[a.id] || null,
+                  cardSpot: [
+                    ...(cardSpotByAgent[a.id] || []),
+                    ...askList.filter((x) => x.sid === a.sessionId).map((x) => ({ key: 'ask-' + x.sid, kind: 'ask', questions: x.questions })),
+                  ],
                   approvalMode: settings.approvalMode || 'mirror',
                   spotScale: zoom,
-                  onSpotAnswer: (panel, answers) => api('/panel/answer', { method: 'POST', body: { id: panel.id, answers } })
-                    .then(() => refreshAll()).catch((e) => notify(`回答提交失败: ${e.message}`)),
-                  onSpotDismiss: (panel) => api('/panel/dismiss', { method: 'POST', body: { id: panel.id } })
-                    .then(() => refreshAll()).catch((e) => notify(`跳过失败: ${e.message}`)),
+                  onSpotAnswer: (panel, answers) => {
+                    if (panel && panel.kind === 'ask') { answerAsk(a.sessionId, answers); return }
+                    api('/panel/answer', { method: 'POST', body: { id: panel.id, answers } })
+                      .then(() => refreshAll()).catch((e) => notify(`回答提交失败: ${e.message}`))
+                  },
+                  onSpotDismiss: (panel) => {
+                    if (panel && panel.kind === 'ask') { answerAsk(a.sessionId, []); return }
+                    api('/panel/dismiss', { method: 'POST', body: { id: panel.id } })
+                      .then(() => refreshAll()).catch((e) => notify(`跳过失败: ${e.message}`))
+                  },
                   onJudge: (outcome) => judgeApproval(a.sessionId, outcome),
                   onJumpApproval: () => { if (a.sessionId) { openInSplit(a); notify('已跳到会话，请在对话区完成审批') } },
                   onPanelClick: openPanelFromCard,
@@ -2936,6 +3029,7 @@
           contextLimit: '上下文上限自动刷新 (%)', contextLimitHint: '0 = 不自动刷新。达到该占用百分比且会话空闲时，自动「保存进度→刷新实例→恢复进度」。',
           defaultTag: '默认', sendDefaultMode: '发消息默认策略', sendDefaultModeHint: '新打开发消息弹窗时默认选中的方式；弹窗里点另一个按钮可临时改用，不改变此默认值。',
           approvalMode: '审批标签页模式', approvalModeHint: 'Agent 卡片右侧即时信息区如何展示系统审批。',
+          askMode: '系统提问标签页模式', askModeHint: '系统 ask_user_question 提问如何在即时信息区展示（与审批同样的三种策略）。',
           approvalMirror: '只读镜像 + 跳转', approvalTakeover: '由插件接管审批', approvalMirrorTakeover: '镜像 + 可选接管',
           generateAgentModelMode: '创建 Agent 时生成用模型', generateAgentModelHint: '从会话创建 Agent 时，用哪个模型根据会话内容生成设定。',
           genModelCurrent: '当前会话模型', genModelSpecified: '指定模型', genModelManual: '每次手动选择',
@@ -2977,6 +3071,7 @@
           contextLimit: 'Auto-refresh at context limit (%)', contextLimitHint: '0 = never. When usage reaches this percent and the session is idle, it saves progress, refreshes the instance, and restores progress.',
           defaultTag: 'Default', sendDefaultMode: 'Default send mode', sendDefaultModeHint: 'Preselected mode when the send dialog opens; clicking the other button overrides it just once.',
           approvalMode: 'Approval tab mode', approvalModeHint: 'How the agent card spot shows system approval requests.',
+          askMode: 'System question tab mode', askModeHint: 'How system ask_user_question requests appear in the spot (same three strategies as approval).',
           approvalMirror: 'Read-only + jump', approvalTakeover: 'Plugin takes over', approvalMirrorTakeover: 'Mirror + optional takeover',
           generateAgentModelMode: 'Model for Agent generation', generateAgentModelHint: 'Which model generates the profile when creating an Agent from a session.',
           genModelCurrent: 'Current session model', genModelSpecified: 'Specified model', genModelManual: 'Choose each time',
