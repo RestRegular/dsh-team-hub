@@ -12,6 +12,8 @@
     id: MODULE_ID,
     factory(require) {
       const React = require('react')
+      let ReactDOM
+      try { ReactDOM = require('react-dom') } catch (err) { console.warn('[team-hub] react-dom 不可用，弹窗将内联渲染:', err?.message) }
       const { useState, useEffect, useRef, useCallback, useMemo } = React
       const h = React.createElement
       const PANEL_ID = 'team-hub'
@@ -627,16 +629,18 @@
 .th-preset-preview { font-size:11.5px; color:var(--dsw-alias-label-secondary); line-height:1.5; white-space:pre-wrap; word-break:break-word; max-height:96px; overflow:hidden; background:var(--dsw-alias-bg-base); border-radius:8px; padding:8px 10px; }
       `
 
-      function useStyles() {
-        useEffect(() => {
-          if (document.querySelector('[data-team-hub-style]')) return
-          const el = document.createElement('style')
+      /** 全局注入样式一次：会话头按钮/portal 弹窗都在 TeamHubPage 之外，必须在 apply 时就注入。 */
+      function ensureStyles() {
+        let el = document.querySelector('[data-team-hub-style]')
+        if (!el) {
+          el = document.createElement('style')
           el.setAttribute('data-team-hub-style', MODULE_ID)
-          el.textContent = CSS
           document.head.appendChild(el)
-          return () => el.remove()
-        }, [])
+        }
+        // 插件热更新时旧 style 可能残留，内容必须刷新为最新 CSS。
+        if (el.textContent !== CSS) el.textContent = CSS
       }
+      function useStyles() { ensureStyles() }
 
       /* ----------------------------------------------------------- 组件 */
       const BUBBLE_KIND = {
@@ -1417,7 +1421,6 @@
        * 动态字段由 LLM 生成，静态字段（模型/提示词/权限）自动取当前会话，可编辑后创建。
        */
       function CreateAgentModal({ sessionId, onClose, onCreated }) {
-        const ReactDOM = require('react-dom')
         const [phase, setPhase] = useState('choose') // choose / generating / review / error
         const [mode, setMode] = useState('current') // current / specified / manual
         const [specified, setSpecified] = useState('')
@@ -1539,10 +1542,8 @@
             ) : null,
           ),
         )
-        return ReactDOM.createPortal(
-          h('div', { className: 'th-overlay', style: { zIndex: 3000 }, onPointerDown: (e) => { if (e.target === e.currentTarget) onClose() } }, body),
-          document.body,
-        )
+        const overlay = h('div', { className: 'th-overlay', style: { zIndex: 3000 }, onPointerDown: (e) => { if (e.target === e.currentTarget) onClose() } }, body)
+        return ReactDOM?.createPortal ? ReactDOM.createPortal(overlay, document.body) : overlay
       }
 
       /* ------- 团队看板：按 contentType 美化渲染 Agent 提交的内容 ------- */
@@ -2887,6 +2888,7 @@
       }
 
       function apply(ctx) {
+        ensureStyles() // 会话头按钮先于团队面板出现，样式必须尽早注入。
         ctx.effect(() => ctx.locale.register(NS, DICT), 'team-hub: dict')
         const t = ctx.locale.bind(NS)
         const openSession = (id) => { if (id) ctx.uiWorkspace?.openSession(id) }
