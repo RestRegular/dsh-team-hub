@@ -41,6 +41,8 @@
         return data.value
       }
 
+      // 即时信息区尺寸（按 agentId 存 localStorage）。
+      const SPOT_SIZE_KEY = MODULE_ID + ':spot-size:'
       // 看板记录「已查看」标记：存在 localStorage，跨刷新保持。卡片右侧只列未查看的记录。
       const SEEN_KEY = MODULE_ID + ':seen-panels'
       function loadSeen() {
@@ -389,25 +391,29 @@
 .th-card-unread, .th-card-unread * { cursor:default !important; }
 .th-unread-item, .th-unread-dismiss { cursor:pointer !important; }
 /* Agent 卡片右侧外部：即时信息区（最新一条覆盖旧内容） */
-.th-card-spot { position:absolute; left:calc(100% + 10px); top:0; width:210px; max-height:230px; display:flex; flex-direction:column; background:var(--dsw-alias-bg-layer-1); border:1px solid var(--dsw-alias-state-warn-primary); border-radius:10px; box-shadow:0 4px 14px rgba(0,0,0,.16); overflow:hidden; cursor:default; animation:th-pop .28s ease both; }
-.th-spot-tabs { flex:0 0 auto; display:flex; gap:2px; padding:4px; border-bottom:1px solid var(--dsw-alias-border-l1); background:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 8%, transparent); overflow-x:auto; }
-.th-spot-tab { appearance:none; flex:0 0 auto; border:0; border-radius:6px; padding:3px 8px; font-size:10px; font-weight:700; color:var(--dsw-alias-label-secondary); background:transparent; font-family:inherit; }
+.th-card-spot { position:absolute; left:calc(100% + 10px); top:0; width:210px; display:flex; flex-direction:column; background:var(--dsw-alias-bg-layer-1); border:1px solid var(--dsw-alias-state-warn-primary); border-radius:10px; box-shadow:0 4px 14px rgba(0,0,0,.16); overflow:hidden; cursor:default; animation:th-pop .28s ease both; }
+.th-spot-tabs { flex:0 0 auto; display:flex; gap:2px; padding:3px 4px; border-bottom:1px solid var(--dsw-alias-border-l1); background:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 8%, transparent); overflow-x:auto; }
+.th-spot-tab { appearance:none; flex:0 0 auto; border:0; border-radius:5px; padding:2px 7px; font-size:10px; font-weight:700; color:var(--dsw-alias-label-secondary); background:transparent; font-family:inherit; }
 .th-spot-tab.on { color:var(--dsw-alias-bg-base); background:var(--dsw-alias-state-warn-primary); }
 .th-spot-content { flex:1 1 auto; min-height:0; overflow-y:auto; }
-.th-spot-body { height:150px; overflow:hidden; background:var(--dsw-alias-bg-layer-2); }
+.th-spot-body { height:100%; min-height:120px; overflow:hidden; background:var(--dsw-alias-bg-layer-2); }
 .th-spot-frame { width:100%; height:100%; border:0; display:block; background:#fff; }
-.th-spot-q { padding:7px 9px; display:flex; flex-direction:column; gap:6px; }
-.th-spot-qitem { padding:5px 0; border-bottom:1px solid var(--dsw-alias-border-l1); }
-.th-spot-qheader { font-size:9px; font-weight:700; color:var(--dsw-alias-label-secondary); }
-.th-spot-question { font-size:11px; font-weight:600; color:var(--dsw-alias-label-primary); line-height:1.4; }
-.th-spot-detail { font-size:10px; color:var(--dsw-alias-label-secondary); line-height:1.4; white-space:pre-wrap; word-break:break-word; }
-.th-spot-option { display:flex; align-items:flex-start; gap:5px; font-size:10.5px; color:var(--dsw-alias-label-primary); cursor:pointer !important; padding:2px 0; line-height:1.35; }
-.th-spot-actions { display:flex; gap:5px; flex-wrap:wrap; margin-top:4px; }
-.th-spot-actions .th-btn { flex:1 1 auto; min-width:64px; }
-.th-spot-empty { padding:14px; text-align:center; font-size:10px; color:var(--dsw-alias-label-secondary); }
+.th-spot-q { padding:5px 7px; display:flex; flex-direction:column; gap:3px; }
+.th-spot-qitem { padding:3px 0; border-bottom:1px solid var(--dsw-alias-border-l1); }
+.th-spot-qheader { font-size:9px; font-weight:700; color:var(--dsw-alias-label-secondary); line-height:1.3; }
+.th-spot-question { font-size:11px; font-weight:600; color:var(--dsw-alias-label-primary); line-height:1.3; }
+.th-spot-detail { font-size:10px; color:var(--dsw-alias-label-secondary); line-height:1.3; white-space:pre-wrap; word-break:break-word; }
+.th-spot-option { display:flex; align-items:flex-start; gap:4px; font-size:10.5px; color:var(--dsw-alias-label-primary); cursor:pointer !important; padding:1px 0; line-height:1.3; }
+.th-spot-option input { margin:0; flex:0 0 auto; }
+.th-spot-actions { display:flex; gap:4px; flex-wrap:wrap; margin-top:2px; }
+.th-spot-actions .th-btn { flex:1 1 auto; min-width:60px; padding:4px 8px; font-size:11px; }
+.th-card-spot textarea.th-spot-input { min-height:36px; padding:5px 7px; line-height:1.3; }
+.th-spot-empty { padding:8px; text-align:center; font-size:10px; color:var(--dsw-alias-label-secondary); }
 .th-card-spot, .th-card-spot * { cursor:default !important; }
 .th-spot-tab, .th-spot-option, .th-spot-actions .th-btn, .th-card-spot input, .th-card-spot textarea { cursor:pointer !important; }
 .th-card-spot input, .th-card-spot textarea { cursor:text !important; }
+.th-spot-resize { position:absolute; right:0; bottom:0; width:14px; height:14px; cursor:nwse-resize !important; z-index:3; background:linear-gradient(135deg, transparent 45%, var(--dsw-alias-state-warn-primary) 45%, var(--dsw-alias-state-warn-primary) 60%, transparent 60%, transparent 72%, var(--dsw-alias-state-warn-primary) 72%, var(--dsw-alias-state-warn-primary) 86%, transparent 86%); opacity:.6; }
+.th-spot-resize:hover { opacity:1; }
 .th-card { position:relative; width:236px; border:1px solid var(--dsw-alias-border-l2); border-radius:14px; background:var(--dsw-alias-bg-layer-1); box-shadow:0 6px 22px rgba(0,0,0,.14); overflow:hidden; transition:box-shadow .18s ease, border-color .18s ease; }
 .th-card:hover { box-shadow:0 10px 32px rgba(0,0,0,.22); border-color:var(--dsw-alias-brand-primary); }
 /* 当前会话对应的 Agent 卡片：加粗高亮边框 + 外发光，突出显示 */
@@ -688,10 +694,39 @@
        * - question：Agent 提交的问题（选项/输入框），回答后调用 onAnswer 移除本标签；
        * - approval：检测到的系统审批，按模式只读镜像 / 在此审批 / 跳转原生。
        */
-      function SpotCard({ tabs, approvalMode, onAnswer, onDismiss, onJudge, onJump }) {
+      function SpotCard({ tabs, approvalMode, onAnswer, onDismiss, onJudge, onJump, scale = 1, sizeKey }) {
         const list = tabs || []
         const [activeKey, setActiveKey] = useState(null)
         const [draft, setDraft] = useState({})
+        // 尺寸按 Agent 持久化，默认 210x230；拖拽右下角改宽高，屏幕位移除以缩放换算世界坐标。
+        const [size, setSize] = useState(() => {
+          try {
+            const saved = sizeKey && localStorage.getItem(SPOT_SIZE_KEY + sizeKey)
+            if (saved) { const v = JSON.parse(saved); if (v && v.w > 0 && v.h > 0) return v }
+          } catch {}
+          return { w: 210, h: 230 }
+        })
+        const sizeRef = useRef(size)
+        useEffect(() => { sizeRef.current = size }, [size])
+        const persistSize = (v) => {
+          setSize(v)
+          try { if (sizeKey) localStorage.setItem(SPOT_SIZE_KEY + sizeKey, JSON.stringify(v)) } catch {}
+        }
+        const onResizeDown = (ev) => {
+          ev.stopPropagation()
+          ev.preventDefault()
+          const start = { x: ev.clientX, y: ev.clientY, w: sizeRef.current.w, h: sizeRef.current.h }
+          const s = scale || 1
+          const move = (e) => {
+            persistSize({
+              w: Math.max(160, Math.min(560, start.w + (e.clientX - start.x) / s)),
+              h: Math.max(120, Math.min(620, start.h + (e.clientY - start.y) / s)),
+            })
+          }
+          const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up) }
+          window.addEventListener('pointermove', move)
+          window.addEventListener('pointerup', up)
+        }
         const cur = list.find((t) => t.key === activeKey) || list[0] || null
         const effectiveKey = cur?.key || null
         const selected = list.find((t) => t.key === effectiveKey) || list[0] || null
@@ -705,7 +740,8 @@
           onAnswer?.(selected.panel, answers)
         }
         const canTakeover = approvalMode === 'takeover' || approvalMode === 'mirrorTakeover'
-        return h('div', { className: 'th-card-spot', title: '即时信息' },
+        return h('div', { className: 'th-card-spot', title: '即时信息（拖动右下角调整大小）',
+          style: { width: size.w, height: size.h } },
           h('div', { className: 'th-spot-tabs' },
             list.map((tab) => h('button', {
               key: tab.key,
@@ -753,10 +789,9 @@
                         h('span', null, o.label + (o.description ? ` — ${o.description}` : '')),
                       )),
                       q.input ? h('textarea', {
-                        className: 'th-textarea th-sm', placeholder: '输入回答…',
+                        className: 'th-textarea th-sm th-spot-input', placeholder: '输入回答…',
                         value: draft[q.id]?.custom || '',
                         onChange: (e) => setDraftFor(q.id, { custom: e.target.value }),
-                        style: { minHeight: 48 },
                       }) : null,
                     )),
                     h('div', { className: 'th-spot-actions' },
@@ -769,14 +804,15 @@
                       className: 'th-spot-frame', sandbox: 'allow-scripts', title: selected.panel.title || '即时信息',
                       srcDoc: WRAP_HTML(selected.panel.template === 'custom'
                         ? (selected.panel.renderCode || `<pre>${escapeHtml(selected.panel.content || '')}</pre>`)
-                        : renderPanelBody(selected.panel)),
+                        : renderPanelBody(selected.panel), true),
                     }),
                   ),
           ) : h('div', { className: 'th-spot-empty' }, '暂无内容'),
+          h('div', { className: 'th-spot-resize', onPointerDown: onResizeDown, title: '拖动调整尺寸' }),
         )
       }
 
-      function AgentCard({ agent, feed, notices, statusMap, active, unreadPanels, cardSpot, approvalMode, onSpotAnswer, onSpotDismiss, onJudge, onJumpApproval, onPanelClick, onPanelDismiss, onDragStart, onMessage, onOpen, onEdit, onRemove, onStatus, onInstantiate, onRefresh, onLogs }) {
+      function AgentCard({ agent, feed, notices, statusMap, active, unreadPanels, cardSpot, approvalMode, spotScale = 1, onSpotAnswer, onSpotDismiss, onJudge, onJumpApproval, onPanelClick, onPanelDismiss, onDragStart, onMessage, onOpen, onEdit, onRemove, onStatus, onInstantiate, onRefresh, onLogs }) {
         const status = effectiveStatus(agent, statusMap)
         const sid = agent.sessionId
         const extra = sid ? (notices[sid] || []) : []
@@ -863,7 +899,7 @@
           // 卡片右侧外部：Agent 即时信息区（多标签：内容覆盖页 + question 页 + approval 页）。
           cardSpot && cardSpot.length
             ? h(SpotCard, {
-                tabs: cardSpot, approvalMode,
+                tabs: cardSpot, approvalMode, scale: spotScale, sizeKey: agent.id,
                 onAnswer: onSpotAnswer, onDismiss: onSpotDismiss,
                 onJudge: (outcome) => { onJudge?.(outcome); const at = (cardSpot || []).find((t) => t.kind === 'approval'); if (at) onSpotDismiss?.(at.panel) },
                 onJump: onJumpApproval,
@@ -1585,7 +1621,20 @@
         .p-json{margin:0;font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:1.55}
         .p-json .k{color:#7b3fa1}.p-json .s{color:#0a7d55}.p-json .n{color:#b45309}.p-json .b{color:#c026d3}.p-json .null{color:#94a3b8}.p-json .punc{color:#64748b}
       `
-      const WRAP_HTML = (body) => `<!doctype html><html><head><meta charset="utf-8"><style>${PANEL_CSS}</style></head><body><div class="p-wrap">${body}</div></body></html>`
+      // 紧凑版：即时信息区用的小卡片，去掉大 padding 和阴影，提高空间利用率。
+      const SPOT_COMPACT_CSS = `
+        .p-wrap{padding:4px 6px}
+        .p-card{border:0;box-shadow:none;border-radius:0}
+        .p-head{padding:3px 6px;font-size:11px;border-radius:5px}
+        .p-body{padding:4px 6px}
+        .p-text{padding:5px 8px;font-size:11.5px;line-height:1.4}
+        .md h1{font-size:14px;margin:2px 0 4px;padding-bottom:3px}.md h2{font-size:13px;margin:5px 0 3px;padding-bottom:2px}.md h3{font-size:12px;margin:4px 0 2px}
+        .md p{margin:3px 0}.md ul,.md ol{margin:3px 0;padding-left:16px}.md li{margin:1px 0}
+        .md blockquote{margin:4px 0;padding:3px 8px}.md pre{padding:6px 8px;margin:4px 0;font-size:11px}
+        table{font-size:11px}th,td{padding:3px 6px}
+        pre{padding:6px 8px;font-size:11px}
+      `
+      const WRAP_HTML = (body, compact = false) => `<!doctype html><html><head><meta charset="utf-8"><style>${PANEL_CSS}${compact ? SPOT_COMPACT_CSS : ''}</style></head><body><div class="p-wrap">${body}</div></body></html>`
 
       /** 极简 Markdown → HTML（够用的常见语法：标题/粗斜体/行内代码/代码块/引用/列表/链接/分割线/表格）。 */
       function mdToHtml(src) {
@@ -2097,9 +2146,9 @@
         return selected
       }
 
-      function AgentNode({ agent, ctx, notices, statusMap, active, unreadPanels, cardSpot, approvalMode, onSpotAnswer, onSpotDismiss, onJudge, onJumpApproval, onPanelClick, onPanelDismiss, ...handlers }) {
+      function AgentNode({ agent, ctx, notices, statusMap, active, unreadPanels, cardSpot, approvalMode, spotScale, onSpotAnswer, onSpotDismiss, onJudge, onJumpApproval, onPanelClick, onPanelDismiss, ...handlers }) {
         const feed = useAgentFeed(ctx, agent.sessionId)
-        return h(AgentCard, { agent, feed, notices, statusMap, active, unreadPanels, cardSpot, approvalMode, onSpotAnswer, onSpotDismiss, onJudge, onJumpApproval, onPanelClick, onPanelDismiss, ...handlers })
+        return h(AgentCard, { agent, feed, notices, statusMap, active, unreadPanels, cardSpot, approvalMode, spotScale, onSpotAnswer, onSpotDismiss, onJudge, onJumpApproval, onPanelClick, onPanelDismiss, ...handlers })
       }
 
       function TeamHubPage(props) {
@@ -2771,6 +2820,7 @@
                   unreadPanels: unreadByAgent[a.id] || [],
                   cardSpot: cardSpotByAgent[a.id] || null,
                   approvalMode: settings.approvalMode || 'mirror',
+                  spotScale: zoom,
                   onSpotAnswer: (panel, answers) => api('/panel/answer', { method: 'POST', body: { id: panel.id, answers } })
                     .then(() => refreshAll()).catch((e) => notify(`回答提交失败: ${e.message}`)),
                   onSpotDismiss: (panel) => api('/panel/dismiss', { method: 'POST', body: { id: panel.id } })
