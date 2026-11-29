@@ -777,6 +777,7 @@
         const list = tabs || []
         const [activeKey, setActiveKey] = useState(null)
         const [draft, setDraft] = useState({})
+        const [approvalReason, setApprovalReason] = useState('') // 审批卡补充说明（独立字符串 state，不能复用 setDraftFor 的对象结构）
         const [qPage, setQPage] = useState(0) // 多问题分页：一页一题
         // 面板状态：open 展开 / min 收起为小徽标 / closed 完全关闭。新内容来都自动回到 open。
         const [viewState, setViewState] = useState('open')
@@ -871,7 +872,7 @@
                   // 其余是插件工具提交的审批卡，可在此点允许/拒绝，结果作为新消息继续任务。
                   const p = selected.panel || {}
                   const systemApproval = p.source === 'approvalWatcher'
-                  const reason = draft['__approval_reason'] || ''
+                  const reason = approvalReason
                   return h('div', { className: 'th-spot-q' },
                     h('div', { className: 'th-spot-question' }, (p.questions || [])[0]?.question || '审批请求'),
                     (p.questions || [])[0]?.detail
@@ -889,7 +890,7 @@
                             : null,
                           h('input', {
                             className: 'th-input th-sm th-spot-input', placeholder: '补充说明（可选）',
-                            value: reason, onChange: (e) => setDraftFor('__approval_reason', e.target.value),
+                            value: reason, onChange: (e) => setApprovalReason(e.target.value),
                             style: { marginBottom: 6 },
                           }),
                           h('div', { className: 'th-spot-actions' },

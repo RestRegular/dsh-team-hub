@@ -824,7 +824,8 @@ function mountApi(ctx, store) {
             const agent = panel.agentId && store.findAgent(panel.agentId)
             const outcome = body.outcome === 'allowed-once' ? '允许' : (body.outcome === 'rejected' ? '拒绝' : String(body.outcome || '拒绝'))
             const q = (panel.questions || [])[0] || {}
-            const reason = body.reason ? String(body.reason).slice(0, 2000) : ''
+            // reason 必须是字符串；对象/数组等（如误传的 draft 对象）一律忽略，避免 "补充说明：[object Object]"。
+            const reason = typeof body.reason === 'string' ? body.reason.slice(0, 2000) : ''
             if (agent?.sessionId) {
               const text = `【审批结果】${q.question || panel.title || '审批请求'}：${outcome}${reason ? `\n补充说明：${reason}` : ''}`
               // 上一轮已被 concludeTurn 结束，这里用 queue=followup 开新一轮让 Agent 继续，而非 steer 当前轮。
