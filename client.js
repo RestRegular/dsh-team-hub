@@ -242,9 +242,8 @@
 
       /**
        * 审批/提问的 Remote 事件监听器。
-       * - mirror（默认）：只读镜像，把 next() 交还原生审批 UI；标签给出「跳到会话审批」。
-       * - takeover / mirrorTakeover：本面板接管审批（返回未决 Promise，由卡片按钮 resolve），原生 UI 不再弹框。
-       * modeRef 让监听器读到最新设置而不必反复重注册。
+       * - 审批：统一只读镜像，next() 交还原生审批 UI；卡片给出「跳到会话审批」，不提供接管按钮。
+       * - ask 提问：mirror / takeover / mirrorTakeover 三策略，modeRef 让监听器读到最新设置。
        */
       // 审批接管 resolver 放在工厂闭包层：主面板与右侧栏画布会各挂载一个 TeamHubPage，
       // 接管 waterfall 的实例与显示卡片的实例可能不是同一个，必须共享这张表。
@@ -276,26 +275,13 @@
               : `提问：${(payload.questions || []).map((q) => q.question || q.title || '').join(' / ')}`
             setNotices((m) => ({ ...m, [sid]: [...(m[sid] || []), { kind, text, ts: Date.now() }].slice(-8) }))
           }
-          // 审批展示由 Host 写入的 approval panel 负责（含自动移除）；这里只在 takeover/mirrorTakeover 模式接管 waterfall。
+          // 审批统一为只读镜像：卡片只显示「跳到会话审批」，交还原生审批 UI 处理。
+          // 不再按 takeover/mirrorTakeover 注册 resolver——本插件的 $on 监听器排在原生审批 UI
+          // 之后拿不到 waterfall 事件（见记忆 7189b80b），旧设置里残留的接管值若仍注册 resolver
+          // 会造成永不 settle 的挂起请求。故这里无条件 next()，并给气泡留一条审计通知。
           const onApproval = (request, next) => {
-            const sid = sidOf(request)
-            const mode = modeRef?.current || 'mirror'
-            if (!sid || (mode !== 'takeover' && mode !== 'mirrorTakeover')) return next()
-            return new Promise((resolve) => {
-              let done = false
-              const settle = (outcome) => {
-                if (done) return
-                done = true
-                resolvers.current.delete(sid)
-                resolve(outcome)
-              }
-              resolvers.current.set(sid, settle)
-              // Host 侧请求被取消（审批超时/请求方中断）时，放行 waterfall，避免永久挂起。
-              if (request.signal) {
-                if (request.signal.aborted) settle('cancelled')
-                else request.signal.addEventListener('abort', () => settle('cancelled'), { once: true })
-              }
-            })
+            push('approval', request)
+            return next()
           }
           // 系统 ask：镜像/接管三策略，与审批一致；接管时返回 {answers} 而不是 next()。
           const onQuestion = (request, next) => {
@@ -853,7 +839,6 @@
           })
           onAnswer?.(selected.panel || selected, answers)
         }
-        const canTakeover = approvalMode === 'takeover' || approvalMode === 'mirrorTakeover'
         if (viewState !== 'open') {
           // 完全关闭：无徽标，直到有新内容；最小化：保留可点小徽标。
           if (viewState === 'closed') return null
@@ -886,14 +871,9 @@
                   (selected.panel.questions || [])[0]?.detail
                     ? h('div', { className: 'th-spot-detail' }, selected.panel.questions[0].detail) : null,
                   h('div', { className: 'th-spot-actions' },
-                    h('button', { className: 'th-btn', onClick: () => onJump?.() }, '跳到会话审批'),
-                    canTakeover ? h('button', {
-                      className: 'th-btn primary', onClick: () => onJudge?.('allowed-once'),
-                    }, '允许') : null,
-                    canTakeover ? h('button', {
-                      className: 'th-btn danger', onClick: () => onJudge?.('rejected'),
-                    }, '拒绝') : null,
+                    h('button', { className: 'th-btn primary', onClick: () => onJump?.() }, '跳到会话审批'),
                   ),
+                  h('div', { className: 'th-spot-note' }, '只读镜像：请在会话界面完成审批，本卡片不提供批准/拒绝按钮'),
                 )
               : (selected.kind === 'question' || selected.kind === 'ask')
                 ? (() => {
@@ -1331,15 +1311,9 @@
                               onClick: () => setSetting('sendDefaultMode', v),
                             }, label)),
                           ),
-                          h('div', { className: 'th-setting-block' },
-                            h('div', { className: 'th-field-label' }, t('approvalMode')),
-                            h('div', { className: 'th-hint' }, t('approvalModeHint')),
-                            [['mirror', t('approvalMirror')], ['takeover', t('approvalTakeover')], ['mirrorTakeover', t('approvalMirrorTakeover')]].map(([v, label]) => h('button', {
-                              key: v,
-                              className: `th-btn ${(data?.settings?.approvalMode || 'mirror') === v ? 'primary' : ''}`,
-                              onClick: () => setSetting('approvalMode', v),
-                            }, label)),
-                          ),
+                          // 审批模式设置项已移除：takeover/mirrorTakeover 在本架构下无法抢占原生审批 UI
+                          // 的 waterfall，接管按钮点了无反应（见记忆 7189b80b），审批统一固定为只读镜像。
+                          // ask 三策略是独立通道、仍然有效，故保留其设置项。
                           h('div', { className: 'th-setting-block' },
                             h('div', { className: 'th-field-label' }, t('askMode')),
                             h('div', { className: 'th-hint' }, t('askModeHint')),
