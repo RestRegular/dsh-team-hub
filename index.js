@@ -397,6 +397,55 @@ async function sessionContextPressure(ctx, sessionId) {
   } catch { return null }
 }
 
+/**
+ * 读取会话的「实例信息」投影（与会话界面底部同源）：统计 / token / 上下文 / 模型 / 权限 / 标题。
+ * Host 侧冷读 sessionController.projections，不依赖客户端 remote 调用。
+ */
+async function sessionInfo(ctx, sessionId) {
+  const controller = ctx.get('sessionController')
+  if (!controller || typeof controller.projections !== 'function') return null
+  try {
+    const res = await controller.projections({ sessionId }, abortSignal())
+    if (res && res.ok === false) return null
+    const value = res?.value ?? res
+    if (!value || value.kind !== 'sequenced' || !value.values) return null
+    const v = value.values
+    const stats = v.sessionStats || {}
+    const usage = v.tokenUsage || {}
+    const pressure = v.contextPressure || {}
+    const used = pressure.projectedTokens ?? pressure.pressureTokens
+    const cacheRead = Number(usage.cacheReadTokens) || 0
+    const uncachedInput = Number(usage.uncachedInputTokens) || 0
+    const cacheWrite = Number(usage.cacheWriteTokens) || 0
+    const outputTokens = Number(usage.outputTokens) || 0
+    // 与原生会话界面一致：缓存命中率 = cacheRead / (uncached + cacheRead + cacheWrite)。
+    const billedInput = uncachedInput + cacheRead + cacheWrite
+    return {
+      title: typeof v.title === 'string' ? v.title : null,
+      stats: {
+        turns: Number(stats.turns) || 0, steps: Number(stats.steps) || 0,
+        llmMs: Number(stats.llmMs) || 0, toolMs: Number(stats.toolMs) || 0,
+        ttftMs: Number(stats.ttftMs) || 0, ttftSteps: Number(stats.ttftSteps) || 0,
+        decodeMs: Number(stats.decodeMs) || 0, decodeTokens: Number(stats.decodeTokens) || 0,
+      },
+      usage: {
+        totalTokens: billedInput + outputTokens,
+        inputTokens: billedInput,
+        outputTokens,
+        cacheHitPercent: billedInput > 0 ? Math.round(cacheRead / billedInput * 100) : null,
+      },
+      context: {
+        used: used === undefined ? null : Number(used),
+        window: pressure.contextWindow ? Number(pressure.contextWindow) : null,
+        percent: used !== undefined && pressure.contextWindow
+          ? Math.min(100, Math.round(used / pressure.contextWindow * 100)) : null,
+      },
+      model: v.modelSelection?.next || v.modelSelection?.lastUsed || null,
+      permission: v.permissions?.currentValue || null,
+    }
+  } catch (error) { warn('读取会话信息失败:', error?.message); return null }
+}
+
 async function sessionReply(ctx, sessionId, maxMessages = 12) {
   const controller = ctx.get('sessionController')
   if (!controller || typeof controller.wait !== 'function') return ''
@@ -525,6 +574,61 @@ function mountApi(ctx, store) {
             const agent = store.findAgent(url.searchParams.get('id'))
             if (!agent?.sessionId) return writeJson(res, { ok: true, value: '' })
             return writeJson(res, { ok: true, value: await sessionReply(ctx, agent.sessionId) })
+          }
+          /* ---------- 实例信息：会话统计 / token / 上下文 / 模型 / 权限 ---------- */
+          if (path === '/instance-info' && method === 'GET') {
+            const agent = store.findAgent(url.searchParams.get('id'))
+            if (!agent?.sessionId) return writeJson(res, { ok: true, value: null })
+            return writeJson(res, { ok: true, value: await sessionInfo(ctx, agent.sessionId) })
+          }
+          // 可选模型目录（Host 生成，供面板模型切换）。
+          if (path === '/model-catalog' && method === 'GET') {
+            const controller = ctx.get('sessionController')
+            if (!controller || typeof controller.modelCatalog !== 'function') return writeJson(res, { ok: true, value: null })
+            try {
+              const r = await controller.modelCatalog()
+              return writeJson(res, { ok: true, value: (r && r.ok === false) ? null : (r?.value ?? r ?? null) })
+            } catch (error) { return writeJson(res, { ok: false, error: { message: error?.message } }, 500) }
+          }
+          // 切换会话模型（Host 原生 selectModel，与会话界面同一路径）。
+          if (path === '/model-select' && method === 'POST') {
+            const body = await readBody(req)
+            const agent = store.findAgent(body.id)
+            if (!agent?.sessionId) return writeJson(res, { ok: false, error: { message: '目标 Agent 未绑定会话' } }, 400)
+            const controller = ctx.get('sessionController')
+            if (!controller || typeof controller.selectModel !== 'function') return writeJson(res, { ok: false, error: { message: 'selectModel 不可用' } }, 500)
+            try {
+              const r = await controller.selectModel({
+                sessionId: agent.sessionId, provider: String(body.provider || ''), model: String(body.model || ''),
+                ...(body.reasoningEffort ? { reasoningEffort: String(body.reasoningEffort) } : {}),
+              })
+              if (r && r.ok === false) return writeJson(res, { ok: false, error: { message: r.error?.message || '切换模型失败' } }, 500)
+              return writeJson(res, { ok: true, value: r?.value ?? r ?? null })
+            } catch (error) { return writeJson(res, { ok: false, error: { message: error?.message || String(error) } }, 500) }
+          }
+          // 权限预设目录（Host permissionPresets.catalog）。
+          if (path === '/permission-catalog' && method === 'GET') {
+            const perms = ctx.get('permissionPresets')
+            if (!perms || typeof perms.catalog !== 'function') return writeJson(res, { ok: true, value: null })
+            return writeJson(res, { ok: true, value: perms.catalog() })
+          }
+          // 切换会话权限（Host permissionPresets.set，真实生效）。
+          if (path === '/permission-set' && method === 'POST') {
+            const body = await readBody(req)
+            const agent = store.findAgent(body.id)
+            if (!agent?.sessionId) return writeJson(res, { ok: false, error: { message: '目标 Agent 未绑定会话' } }, 400)
+            const perms = ctx.get('permissionPresets')
+            const sessions = ctx.get('sessions')
+            const agents = ctx.get('agents')
+            // permissionPresets.set(session, name) 需要活的 Session：先按 sessionId 取，退而用 Agent.session。
+            const live = sessions?.get?.(agent.sessionId) || agents?.get?.(agent.sessionId)?.session
+            if (!perms || typeof perms.set !== 'function' || !live) {
+              return writeJson(res, { ok: false, error: { message: '权限切换所需服务不可用或会话未激活' } }, 500)
+            }
+            try {
+              perms.set(live, String(body.preset || ''))
+              return writeJson(res, { ok: true, value: true })
+            } catch (error) { return writeJson(res, { ok: false, error: { message: error?.message || String(error) } }, 500) }
           }
           // 刷新实例：开始/取消暂存发往指定会话的消息，完成后按规则重放到新会话。
           if (path === '/refresh-hold' && method === 'POST') {

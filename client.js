@@ -539,7 +539,7 @@
 .th-panel-world { position:absolute; left:0; top:0; transform-origin:0 0; width:100%; height:100%; }
 /* 自定义样式下拉框 */
 .th-dropdown { position:relative; }
-.th-dropdown-btn { appearance:none; width:100%; display:flex; align-items:center; justify-content:space-between; gap:8px; border:1px solid var(--dsw-alias-border-l2); background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-primary); border-radius:8px; padding:8px 10px; font-size:12px; cursor:pointer; font-family:inherit; transition:border-color .16s ease; }
+.th-dropdown-btn { appearance:none; width:100%; box-sizing:border-box; display:flex; align-items:center; justify-content:space-between; gap:8px; border:1px solid var(--dsw-alias-border-l2); background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-primary); border-radius:8px; padding:8px 10px; font-size:12px; cursor:pointer; font-family:inherit; transition:border-color .16s ease; }
 .th-dropdown-btn:hover,.th-dropdown-btn.open { border-color:var(--dsw-alias-brand-primary); }
 .th-dd-placeholder { color:var(--dsw-alias-label-secondary); }
 .th-dd-arrow { font-size:10px; color:var(--dsw-alias-label-secondary); }
@@ -888,13 +888,15 @@
                         h('div', { className: 'th-hint' }, t('canCreateAgentHint')),
                       )
                     : h('div', null,
-                        field(t('defaultPermission'), h('select', {
-                          className: 'th-input', value: form.defaultPermission || '',
-                          onChange: (e) => set('defaultPermission', e.target.value),
-                        },
-                          h('option', { value: '' }, t('inheritPermission')),
-                          (catalog?.options || []).map((o) => h('option', { key: o.value, value: o.value }, permissionLabel(o, lang))),
-                        )),
+                        field(t('defaultPermission'), h(Dropdown, {
+                          value: form.defaultPermission || '',
+                          onChange: (v) => set('defaultPermission', v),
+                          options: [
+                            { value: '', label: t('inheritPermission') },
+                            ...(catalog?.options || []).map((o) => ({ value: o.value, label: permissionLabel(o, lang) })),
+                          ],
+                          placeholder: t('inheritPermission'),
+                        })),
                         h('div', { className: 'th-hint' }, t('defaultPermissionHint')),
                         field(t('contextLimit'), h('input', {
                           className: 'th-input', type: 'number', min: 0, max: 100, step: 5,
@@ -924,26 +926,25 @@
         )
       }
 
-      /** 预设下拉：选预设填入输入框，编辑后下拉切到「自定义」。 */
+      /** 预设下拉（自定义样式）：选预设填入输入框，编辑后下拉切到「自定义」。 */
       function PresetField({ label, value, options, onChange, placeholder, rows = 3 }) {
         const matched = (options || []).find((o) => o.value === value)
-        // 下拉的 value 必须命中某个 option：预设命中→该预设 label；有内容但不匹配→自定义；空→无。
-        const choice = matched ? matched.label : (value ? '__custom__' : '')
+        // 下拉的 value 必须命中某个 option：预设命中→该预设 value；有内容但不匹配→自定义；空→无。
+        const choice = matched ? matched.value : (value ? '__custom__' : '')
+        const ddOptions = [
+          { value: '', label: '— 无 —' },
+          ...(options || []).map((o) => ({ value: o.value, label: o.label })),
+          ...(value ? [{ value: '__custom__', label: '自定义' }] : []),
+        ]
         return h('div', { className: 'th-field' },
           h('label', null, label),
-          h('select', {
-            className: 'th-input', value: choice,
-            onChange: (e) => {
-              if (e.target.value === '__custom__') return
-              const o = (options || []).find((x) => x.label === e.target.value)
-              if (o) onChange(o.value)
-              else if (!e.target.value) onChange('')
+          h(Dropdown, {
+            value: choice, options: ddOptions, placeholder: '— 无 —',
+            onChange: (v) => {
+              if (v === '__custom__') return
+              onChange(v)
             },
-          },
-            h('option', { value: '' }, '— 无 —'),
-            (options || []).map((o, i) => h('option', { key: i, value: o.label }, o.label)),
-            h('option', { value: '__custom__' }, '自定义'),
-          ),
+          }),
           h('textarea', {
             className: 'th-textarea th-sm', value: value || '',
             onChange: (e) => onChange(e.target.value), placeholder,
@@ -1203,87 +1204,52 @@
 
       /**
        * 实例信息面板：Agent 全部信息 + 绑定会话信息（会话名/工作区/统计/token/上下文/模型/权限）。
-       * 数据与会话界面底部同源：ctx.remote.session.projections；模型/权限切换走宿主原生路径。
+       * 数据经插件 HTTP API 从 Host 投影读取（与会话界面底部同源），模型/权限切换也走 Host 端点。
        */
-      function InstanceInfoPanel({ t, agent, workspaces, ctx, onClose, notify }) {
+      function InstanceInfoPanel({ t, agent, workspaces, onClose, notify }) {
         const [info, setInfo] = useState(null)
         const [catalog, setCatalog] = useState(null)
         const [permCatalog, setPermCatalog] = useState(null)
         const [busy, setBusy] = useState('')
+        const agentId = agent?.id
         const sid = agent?.sessionId
         const wsTitle = (workspaces || []).find((w) => w.workspaceId === agent?.workspaceId)?.displayTitle
           || (workspaces || []).find((w) => w.workspaceId === agent?.workspaceId)?.title
           || agent?.workspaceId || '—'
+        // 全部改走插件自己的 HTTP API（Host 侧 ctx.sessionController / ctx.permissionPresets 冷读），
+        // 不依赖客户端 fiber 的 ctx.remote 方法——后者在本插件里不稳定。
         useEffect(() => {
           let alive = true
           const loadInfo = async () => {
-            if (!sid || !ctx?.remote?.session?.projections) return
+            if (!sid) return
             try {
-              const r = await ctx.remote.session.projections({ sessionId: sid })
-              if (!alive || (r && r.ok === false)) return
-              const value = r?.value ?? r
-              const v = value?.values || {}
-              const stats = v.sessionStats || {}
-              const usage = v.tokenUsage || {}
-              const pressure = v.contextPressure || {}
-              const used = pressure.projectedTokens ?? pressure.pressureTokens
-              setInfo({
-                title: typeof v.title === 'string' ? v.title : null,
-                stats, usage,
-                context: {
-                  used: used === undefined ? null : Number(used),
-                  window: pressure.contextWindow ? Number(pressure.contextWindow) : null,
-                  percent: used !== undefined && pressure.contextWindow
-                    ? Math.min(100, Math.round(used / pressure.contextWindow * 100)) : null,
-                },
-                model: v.modelSelection?.next || v.modelSelection?.lastUsed || null,
-                permission: v.permissions?.currentValue || null,
-              })
+              const d = await api(`/instance-info?id=${encodeURIComponent(agentId)}`)
+              if (alive) setInfo(d || null)
             } catch (err) { console.warn('[team-hub] instance info failed:', err?.message) }
           }
           loadInfo()
           const id = setInterval(loadInfo, 5000)
           return () => { alive = false; clearInterval(id) }
-        }, [sid, ctx])
+        }, [agentId, sid])
 
-        const loadCatalog = async () => {
-          if (catalog) return catalog
-          try {
-            const r = await ctx?.remote?.session?.modelCatalog?.()
-            const c = (r && r.ok !== false) ? (r.value ?? r) : null
-            if (c) setCatalog(c)
-            return c
-          } catch { return null }
-        }
         useEffect(() => {
           let alive = true
-          const loadPerm = async () => {
-            try {
-              const r = await ctx?.remote?.permissionPresets?.catalog?.()
-              if (alive && r && r.ok !== false) setPermCatalog((r.value ?? r) || null)
-            } catch {}
+          if (sid) {
+            api('/model-catalog').then((c) => { if (alive) setCatalog(c || null) }).catch(() => {})
           }
-          loadPerm()
-          const loadModels = async () => {
-            try {
-              const r = await ctx?.remote?.session?.modelCatalog?.()
-              if (alive && r && r.ok !== false) setCatalog((r.value ?? r) || null)
-            } catch {}
-          }
-          if (sid) loadModels()
+          api('/permission-catalog').then((c) => { if (alive) setPermCatalog(c || null) }).catch(() => {})
           return () => { alive = false }
-        }, [ctx, sid])
+        }, [sid])
 
         const switchModel = async (m) => {
           if (!sid || !m) return
           setBusy('model')
           try {
             const effort = m.reasoningEffort || m.reasoning?.defaultEffort
-            const r = await ctx.remote.session.selectModel({
-              sessionId: sid, provider: m.provider, model: m.id,
+            await api('/model-select', { method: 'POST', body: {
+              id: agentId, provider: m.provider, model: m.id,
               ...(effort ? { reasoningEffort: effort } : {}),
-            })
-            if (r && r.ok === false) throw new Error(r.error?.message || '切换失败')
+            } })
             notify?.(`模型已切换为 ${m.name || m.id}`)
             setInfo((x) => x ? { ...x, model: { provider: m.provider, model: m.id } } : x)
           } catch (e) { notify?.(`切换模型失败: ${e.message}`) }
@@ -1293,7 +1259,7 @@
           if (!sid || !preset) return
           setBusy('perm')
           try {
-            await applySessionPermission(ctx, sid, preset)
+            await api('/permission-set', { method: 'POST', body: { id: agentId, preset } })
             notify?.(`权限已切换为 ${preset}`)
             setInfo((x) => x ? { ...x, permission: preset } : x)
           } catch (e) { notify?.(`切换权限失败: ${e.message}`) }
@@ -1342,11 +1308,10 @@
                 kv('输出速度', st.decodeMs ? `${fmtNum((st.decodeTokens || 0) / (st.decodeMs / 1000))} tok/s` : '—'),
               ),
               section('Token 用量',
-                kv('未缓存输入', fmtNum(usage.uncachedInputTokens)),
-                kv('缓存读取', fmtNum(usage.cacheReadTokens)),
-                kv('缓存写入', fmtNum(usage.cacheWriteTokens)),
-                kv('输出', fmtNum(usage.outputTokens)),
-                kv('合计', fmtNum((usage.uncachedInputTokens || 0) + (usage.cacheReadTokens || 0) + (usage.cacheWriteTokens || 0) + (usage.outputTokens || 0))),
+                kv('总 token', usage.totalTokens !== undefined ? fmtNum(usage.totalTokens) : '—'),
+                kv('缓存命中率', usage.cacheHitPercent !== null && usage.cacheHitPercent !== undefined ? `${usage.cacheHitPercent}%` : '—'),
+                kv('其中输入', fmtNum(usage.inputTokens)),
+                kv('其中输出', fmtNum(usage.outputTokens)),
               ),
               section('上下文已用',
                 kv('占用', ctxInfo.window ? `${fmtNum(ctxInfo.used)} / ${fmtNum(ctxInfo.window)}（${ctxInfo.percent}%）` : (ctxInfo.used !== null ? fmtNum(ctxInfo.used) : '—')),
@@ -1361,7 +1326,7 @@
                     onClick: () => switchModel({ provider: g.id, id: m.id, name: m.name, reasoning: m.reasoning }),
                   }, `${g.name} · ${m.name}`))),
                 ),
-                catalog === null ? h('button', { className: 'th-btn', onClick: loadCatalog, disabled: busy === 'model' }, '加载模型列表') : null,
+                (catalog?.groups || []).length === 0 ? h('div', { className: 'th-info-note' }, catalog ? '模型目录暂不可用' : '正在加载模型列表…') : null,
               ),
               !sid ? null : section('当前权限（可切换）',
                 h('div', { className: 'th-info-note' }, `当前：${info?.permission || '—'}`),
@@ -2632,7 +2597,7 @@
           form !== null ? h(AgentForm, { agent: form.id ? form : null, t, lang, catalog: permissionCatalog, presets, workspaceTitle, onClose: () => setForm(null), onSave: saveAgent }) : null,
           composer ? h(Composer, { agent: composer.agent, t, initialMode: composer.mode || sendDefault, onClose: () => setComposer(null), onSend: (text, mode) => sendMessage(composer.agent, text, mode) }) : null,
           refreshing ? h(RefreshModal, { agent: refreshing, t, onClose: () => setRefreshing(null), onRun: (p) => queueManualRefresh(refreshing, p) }) : null,
-          logAgent !== undefined ? h(InstanceInfoPanel, { t, agent: logAgent, workspaces: wsItems, ctx, notify, onClose: () => setLogAgent(undefined) }) : null,
+          logAgent !== undefined ? h(InstanceInfoPanel, { t, agent: logAgent, workspaces: wsItems, notify, onClose: () => setLogAgent(undefined) }) : null,
         )
       }
 

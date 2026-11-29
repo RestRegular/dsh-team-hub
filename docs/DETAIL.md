@@ -45,11 +45,12 @@
 - **实例信息**：卡片上的「实例信息」按钮打开独立信息面板，分节展示：
   - **Agent 设定**：图标、名称、身份、职责边界、禁用工具、可读写文件、是否可创建 Agent、默认权限、上下文上限刷新阈值。
   - **会话信息**：绑定的会话 id、会话名称、所属工作区、会话统计（轮数/步数、模型/工具用时、首 token 平均、输出速度）。
-  - **Token 用量**：未缓存输入、缓存读取、缓存写入、输出、合计。
+  - **Token 用量**：总 token、缓存命中率、其中输入、其中输出。
   - **上下文已用**：已用 / 上限 tokens 与百分比。
-  - 以上会话数据通过 `ctx.remote.session.projections` 读取，与会话界面底部显示的是同一份投影（`sessionStats`/`tokenUsage`/`contextPressure`/`title`/`modelSelection`/`permissions`），面板每 5 秒刷新。
-  - **当前模型（可切换）**：列出宿主模型目录（按 provider 分组），点击即通过 `session.selectModel` 切换。
-  - **当前权限（可切换）**：列出权限目录选项，点击走宿主原生 `/permission` 命令切换（与输入框权限组件同一路径）。
+  - 以上会话数据由插件 HTTP API 从 Host 侧 `sessionController.projections` 冷读，与会话界面底部显示的是同一份投影（`sessionStats`/`tokenUsage`/`contextPressure`/`title`/`modelSelection`/`permissions`），面板每 5 秒刷新。
+  - **当前模型（可切换）**：列出宿主模型目录（按 provider 分组），点击经插件 API 走 Host `sessionController.selectModel` 切换。
+  - **当前权限（可切换）**：列出权限目录选项，点击经插件 API 走 Host `permissionPresets.set` 切换（与会话界面同源）。
+  - 编辑表单里的预设下拉与默认权限下拉均为自定义样式下拉（非原生 select）。
   - 插件不再保存工具调用记录。
 
 ## 给 Agent 的工具
