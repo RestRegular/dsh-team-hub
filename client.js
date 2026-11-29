@@ -1769,6 +1769,16 @@
       /* ------- 团队看板：按 contentType 美化渲染 Agent 提交的内容 ------- */
       const PANEL_CSS = `
         *{box-sizing:border-box}body{margin:0;padding:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:13px;color:#1f2430;line-height:1.6;background:#fff}
+        /* iframe 文档自身的滚动条：细样式 + 主题色滑块，与宿主面板一致 */
+        html{scrollbar-width:thin;scrollbar-color:rgba(120,140,180,.45) transparent}
+        html::-webkit-scrollbar{width:6px;height:6px}
+        html::-webkit-scrollbar-track{background:transparent}
+        html::-webkit-scrollbar-thumb{background:rgba(120,140,180,.45);border-radius:3px}
+        html::-webkit-scrollbar-thumb:hover{background:rgba(79,140,255,.75)}
+        *{scrollbar-width:thin;scrollbar-color:rgba(120,140,180,.45) transparent}
+        *::-webkit-scrollbar{width:6px;height:6px}
+        *::-webkit-scrollbar-track{background:transparent}
+        *::-webkit-scrollbar-thumb{background:rgba(120,140,180,.45);border-radius:3px}
         .p-wrap{padding:14px 16px}
         .p-card{background:#fff;border:1px solid #e6e8ee;border-radius:12px;box-shadow:0 2px 10px rgba(20,30,60,.05);overflow:hidden}
         .p-head{padding:9px 14px;background:linear-gradient(90deg,#eef4ff,#f7f9ff);border-bottom:1px solid #e3e9f5;font-weight:650;font-size:12.5px;color:#24406e;display:flex;align-items:center;gap:8px}
@@ -2586,6 +2596,9 @@
           const el = canvasRef.current
           if (!el) return
           const onWheel = (ev) => {
+            // 临时消息区（卡片即时信息区）内部可滚动：放行滚轮给浏览器原生滚动，
+            // 否则会被画布缩放/平移吞掉，导致提问/审批内容滚不动、画布反而滚动。
+            if (ev.target?.closest?.('.th-card-spot')) return
             ev.preventDefault()
             const rect = el.getBoundingClientRect()
             const mx = ev.clientX - rect.left, my = ev.clientY - rect.top
