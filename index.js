@@ -35,7 +35,7 @@ function boardPath() {
 
 function defaultBoard() {
   return {
-    version: 1, agents: [], removed: [], messages: [], tasks: [], toolLogs: [], panels: [],
+    version: 1, agents: [], removed: [], messages: [], tasks: [], panels: [],
     // 预设：Agent 设定 / 职责边界 / 保存与恢复进度提示词，供新建 Agent 与高级设定下拉选择。
     presets: { identity: [], duties: [], savePrompt: [], restorePrompt: [] },
     settings: {},
@@ -54,7 +54,6 @@ function loadBoard(file) {
       removed: Array.isArray(parsed.removed) ? parsed.removed : [],
       messages: Array.isArray(parsed.messages) ? parsed.messages : [],
       tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
-      toolLogs: Array.isArray(parsed.toolLogs) ? parsed.toolLogs : [],
       panels: Array.isArray(parsed.panels) ? parsed.panels : [],
       presets: {
         identity: Array.isArray(parsed.presets?.identity) ? parsed.presets.identity : [],
@@ -217,23 +216,6 @@ function createStore() {
       agent.updatedAt = Date.now()
       save()
       return true
-    },
-    /** 本插件工具调用日志（每次 team_hub_* 工具执行记一条）。 */
-    logTool({ agentId, tool, detail }) {
-      board.toolLogs = Array.isArray(board.toolLogs) ? board.toolLogs : []
-      board.toolLogs.push({
-        id: randomUUID(),
-        agentId: agentId || null,
-        tool: String(tool || ''),
-        detail: String(detail ?? '').slice(0, 4000),
-        at: Date.now(),
-      })
-      if (board.toolLogs.length > 1000) board.toolLogs.splice(0, board.toolLogs.length - 1000)
-      save()
-    },
-    toolLogs(agentId) {
-      const list = Array.isArray(board.toolLogs) ? board.toolLogs : []
-      return agentId ? list.filter((l) => l.agentId === agentId) : list.slice()
     },
     /** Agent 提交到看板的内容（按 Agent 标签页隔离，前端按 agentId 分组）。
      *  location='board'（默认）进团队看板；'agentCard' 进卡片右侧即时信息区，
@@ -560,9 +542,6 @@ function mountApi(ctx, store) {
             cancelHold(body.sessionId)
             return writeJson(res, { ok: true, value: true })
           }
-          if (path === '/tool-logs' && method === 'GET') {
-            return writeJson(res, { ok: true, value: store.toolLogs(url.searchParams.get('agentId') || undefined) })
-          }
           if (path === '/panels' && method === 'GET') {
             return writeJson(res, { ok: true, value: store.listPanels(url.searchParams.get('workspaceId') || undefined) })
           }
@@ -869,25 +848,7 @@ function registerTools(ctx, store) {
     }),
   ]
 
-  // 给每个工具包一层：执行后把调用记入本插件工具日志（含调用 Agent）。
-  const logged = tools.map((tool) => {
-    const orig = tool.execute
-    return {
-      ...tool,
-      async execute(args, exec) {
-        const sessionId = exec?.agent?.session?.id
-        const caller = sessionId && store.findBySession(sessionId)
-        try {
-          const result = await orig(args, exec)
-          store.logTool({ agentId: caller?.id || null, tool: tool.name, detail: JSON.stringify(args).slice(0, 2000) })
-          return result
-        } catch (error) {
-          store.logTool({ agentId: caller?.id || null, tool: tool.name, detail: `ERROR ${error?.message || error} | ${JSON.stringify(args).slice(0, 1500)}` })
-          throw error
-        }
-      },
-    }
-  })
+  const logged = tools
 
   ctx.inject(['tools'], (svcCtx) => {
     const toolsService = svcCtx.get('tools')

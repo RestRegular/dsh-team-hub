@@ -483,8 +483,10 @@
 .th-composer-head { display:flex; align-items:center; gap:10px; margin-bottom:10px; }
 .th-composer-head h3 { margin:0; flex:1 1 auto; font-size:15px; font-weight:650; }
 .th-composer-avatar { font-size:22px; line-height:1; }
-.th-composer-input { width:100%; resize:vertical; min-height:96px; max-height:280px; border-radius:10px; padding:11px 13px; background:var(--dsw-alias-bg-layer-2); border:1px solid var(--dsw-alias-border-l2); color:var(--dsw-alias-label-primary); font-size:12.5px; font-family:inherit; outline:none; transition:border-color .16s ease; }
-.th-composer-input:focus { border-color:var(--dsw-alias-brand-primary); }
+.th-composer-input { width:100%; box-sizing:border-box; display:block; resize:vertical; min-height:96px; max-height:280px; border-radius:10px; padding:11px 13px; background:var(--dsw-alias-bg-base); border:1px solid var(--dsw-alias-border-l2); color:var(--dsw-alias-label-primary); font-size:12.5px; line-height:1.6; font-family:inherit; outline:none; transition:border-color .16s ease, box-shadow .16s ease; }
+.th-composer-input::placeholder { color:var(--dsw-alias-label-secondary); opacity:.75; }
+.th-composer-input:focus { border-color:var(--dsw-alias-brand-primary); box-shadow:0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent); }
+.th-composer-modal .th-hint { box-sizing:border-box; }
 .th-composer-actions { display:flex; gap:10px; margin-top:12px; }
 .th-send-btn { flex:1 1 0; display:flex; align-items:center; justify-content:center; gap:7px; appearance:none; border-radius:9px; padding:10px 12px; font-size:12.5px; font-weight:650; font-family:inherit; cursor:pointer; transition:transform .16s ease, box-shadow .16s ease, opacity .16s ease; }
 .th-send-btn:hover:not(:disabled) { transform:translateY(-1px); }
@@ -493,12 +495,12 @@
 .th-send-queue { border:1px solid var(--dsw-alias-brand-primary); background:color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, var(--dsw-alias-bg-layer-2)); color:var(--dsw-alias-brand-primary); }
 .th-send-steer { border:1px solid var(--dsw-alias-state-warn-primary); background:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 12%, var(--dsw-alias-bg-layer-2)); color:var(--dsw-alias-state-warn-primary); }
 .th-send-ico { font-size:14px; line-height:1; }
-.th-send-def { font-size:9px; padding:1px 5px; border-radius:5px; background:currentColor; color:var(--dsw-alias-bg-base); opacity:.75; }
+.th-send-def { font-size:9px; padding:1px 5px; border-radius:5px; background:color-mix(in srgb, currentColor 22%, transparent); color:inherit; border:1px solid color-mix(in srgb, currentColor 45%, transparent); line-height:1.2; }
+.th-send-btn:not(.preferred) .th-send-def { display:none; }
 .th-setting-block { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:16px; padding-top:14px; border-top:1px solid var(--dsw-alias-border-l1); }
 .th-setting-block .th-field-label { flex:0 0 100%; font-size:12px; font-weight:650; color:var(--dsw-alias-label-primary); }
 .th-setting-block .th-hint { flex:0 0 100%; margin:0; }
 .th-field-label { font-size:12px; font-weight:650; color:var(--dsw-alias-label-primary); }
-/* 工具日志面板仍用 th-log-* 样式；协作动态面板已移除 */
 @keyframes th-slide { from{opacity:0; transform:translateX(10px)} to{opacity:1; transform:none} }
 /* 团队看板独立界面（整屏） */
 .th-board-view { display:flex; flex-direction:column; width:100%; height:100%; min-height:0; background:var(--dsw-alias-bg-base); color:var(--dsw-alias-label-primary); font-family:inherit; }
@@ -558,16 +560,22 @@
 .th-task-title { font-size:12px; color:var(--dsw-alias-label-primary); }
 .th-task-detail { font-size:10.5px; color:var(--dsw-alias-label-secondary); margin-top:2px; word-break:break-word; }
 .th-muted { font-size:11px; color:var(--dsw-alias-label-secondary); text-align:center; padding:12px; }
-.th-log-agents { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
-.th-log-agents .th-btn { padding:4px 9px; font-size:11px; }
-.th-logs { width:640px; padding:0; }
-.th-log-list { padding:12px 18px 18px; max-height:60vh; overflow:auto; }
-.th-log-item { padding:8px 10px; border:1px solid var(--dsw-alias-border-l1); border-radius:8px; margin-bottom:7px; background:var(--dsw-alias-bg-layer-1); animation:th-slide .25s ease both; }
-.th-log-meta { display:flex; align-items:center; gap:10px; font-size:10.5px; }
-.th-log-tool { color:var(--dsw-alias-brand-primary); font-weight:600; }
-.th-log-agent { color:var(--dsw-alias-label-secondary); }
-.th-log-time { margin-left:auto; color:var(--dsw-alias-label-secondary); }
-.th-log-detail { margin-top:5px; font-size:11px; color:var(--dsw-alias-label-secondary); word-break:break-all; font-family:var(--dsw-font-mono, monospace); }
+/* 实例信息面板 */
+.th-info-modal { width:min(620px, 94vw); padding:0; }
+.th-info-emoji { font-size:22px; line-height:1; }
+.th-info-body { padding:4px 18px 18px; max-height:70vh; overflow-y:auto; box-sizing:border-box; }
+.th-info-section { margin-top:14px; padding-top:12px; border-top:1px solid var(--dsw-alias-border-l1); }
+.th-info-sec-title { font-size:12px; font-weight:700; color:var(--dsw-alias-brand-primary); margin-bottom:8px; }
+.th-info-kv { display:flex; align-items:flex-start; gap:10px; padding:4px 0; font-size:11.5px; line-height:1.5; }
+.th-info-k { flex:0 0 118px; color:var(--dsw-alias-label-secondary); }
+.th-info-v { flex:1 1 auto; min-width:0; color:var(--dsw-alias-label-primary); word-break:break-word; white-space:pre-wrap; }
+.th-info-note { font-size:11px; color:var(--dsw-alias-label-secondary); margin-bottom:8px; }
+.th-info-model-list { display:flex; flex-wrap:wrap; gap:6px; }
+.th-info-opt { appearance:none; border:1px solid var(--dsw-alias-border-l2); background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); border-radius:7px; padding:5px 9px; font-size:11px; font-family:inherit; cursor:pointer; transition:all .16s ease; }
+.th-info-opt:hover:not(:disabled) { border-color:var(--dsw-alias-brand-primary); }
+.th-info-opt.on { border-color:var(--dsw-alias-brand-primary); background:color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, var(--dsw-alias-bg-layer-1)); font-weight:650; }
+.th-info-opt:disabled { opacity:.5; cursor:not-allowed; }
+.th-form-head .th-info-emoji + h3 { margin:0; flex:1 1 auto; }
 /* 右侧栏里的紧凑画布 */
 .th-side { display:flex; flex-direction:column; height:100%; min-height:0; font-family:inherit; color:var(--dsw-alias-label-primary); background:var(--dsw-alias-bg-base); }
 .th-side-bar { display:flex; align-items:center; gap:8px; padding:10px 12px; border-bottom:1px solid var(--dsw-alias-border-l1); font-size:12px; flex:0 0 auto; }
@@ -776,16 +784,21 @@
               agent.lastMessage ? h('div', { className: 'th-last', title: agent.lastMessage }, agent.lastMessage) : null,
             ),
             !sid
-              ? h('div', { className: 'th-foot' },
-                  h('button', { className: 'th-btn primary', onClick: () => onInstantiate(agent) }, '实例化'),
-                  h('button', { className: 'th-btn', onClick: () => onEdit(agent) }, '编辑'),
-                  h('button', { className: 'th-btn danger', onClick: () => onRemove(agent) }, '移除'),
+              ? h('div', null,
+                  h('div', { className: 'th-foot' },
+                    h('button', { className: 'th-btn primary', onClick: () => onInstantiate(agent) }, '实例化'),
+                    h('button', { className: 'th-btn', onClick: () => onEdit(agent) }, '编辑'),
+                    h('button', { className: 'th-btn danger', onClick: () => onRemove(agent) }, '移除'),
+                  ),
+                  h('div', { className: 'th-foot' },
+                    h('button', { className: 'th-btn', onClick: () => onLogs(agent) }, '实例信息'),
+                  ),
                 )
               : h('div', null,
                   h('div', { className: 'th-foot' },
                     h('button', { className: 'th-btn primary', onClick: () => onMessage(agent) }, '发消息'),
                     h('button', { className: 'th-btn', onClick: () => onOpen(agent) }, '打开会话'),
-                    h('button', { className: 'th-btn', onClick: () => onLogs(agent) }, '工具日志'),
+                    h('button', { className: 'th-btn', onClick: () => onLogs(agent) }, '实例信息'),
                   ),
                   h('div', { className: 'th-foot' },
                     h('button', { className: 'th-btn', onClick: () => onRefresh(agent) }, '刷新实例'),
@@ -1178,42 +1191,191 @@
         )
       }
 
-      /** 工具调用日志查看器：可看全部 Agent 或某个 Agent 的日志。 */
-      function ToolLogPanel({ t, agent, onClose }) {
-        const [logs, setLogs] = useState([])
+      /** 数字格式化（token / 毫秒）。 */
+      function fmtNum(n) {
+        const v = Number(n) || 0
+        return v >= 1_000_000 ? `${(v / 1_000_000).toFixed(1)}M` : v >= 1000 ? `${(v / 1000).toFixed(1)}k` : String(v)
+      }
+      function fmtMs(ms) {
+        const v = Number(ms) || 0
+        return v >= 60000 ? `${(v / 60000).toFixed(1)}min` : v >= 1000 ? `${(v / 1000).toFixed(1)}s` : `${Math.round(v)}ms`
+      }
+
+      /**
+       * 实例信息面板：Agent 全部信息 + 绑定会话信息（会话名/工作区/统计/token/上下文/模型/权限）。
+       * 数据与会话界面底部同源：ctx.remote.session.projections；模型/权限切换走宿主原生路径。
+       */
+      function InstanceInfoPanel({ t, agent, workspaces, ctx, onClose, notify }) {
+        const [info, setInfo] = useState(null)
+        const [catalog, setCatalog] = useState(null)
+        const [permCatalog, setPermCatalog] = useState(null)
+        const [busy, setBusy] = useState('')
+        const sid = agent?.sessionId
+        const wsTitle = (workspaces || []).find((w) => w.workspaceId === agent?.workspaceId)?.displayTitle
+          || (workspaces || []).find((w) => w.workspaceId === agent?.workspaceId)?.title
+          || agent?.workspaceId || '—'
         useEffect(() => {
           let alive = true
-          const load = async () => {
+          const loadInfo = async () => {
+            if (!sid || !ctx?.remote?.session?.projections) return
             try {
-              const q = agent ? `?agentId=${encodeURIComponent(agent.id)}` : ''
-              const d = await api('/tool-logs' + q)
-              if (alive) setLogs((d || []).slice().reverse())
+              const r = await ctx.remote.session.projections({ sessionId: sid })
+              if (!alive || (r && r.ok === false)) return
+              const value = r?.value ?? r
+              const v = value?.values || {}
+              const stats = v.sessionStats || {}
+              const usage = v.tokenUsage || {}
+              const pressure = v.contextPressure || {}
+              const used = pressure.projectedTokens ?? pressure.pressureTokens
+              setInfo({
+                title: typeof v.title === 'string' ? v.title : null,
+                stats, usage,
+                context: {
+                  used: used === undefined ? null : Number(used),
+                  window: pressure.contextWindow ? Number(pressure.contextWindow) : null,
+                  percent: used !== undefined && pressure.contextWindow
+                    ? Math.min(100, Math.round(used / pressure.contextWindow * 100)) : null,
+                },
+                model: v.modelSelection?.next || v.modelSelection?.lastUsed || null,
+                permission: v.permissions?.currentValue || null,
+              })
+            } catch (err) { console.warn('[team-hub] instance info failed:', err?.message) }
+          }
+          loadInfo()
+          const id = setInterval(loadInfo, 5000)
+          return () => { alive = false; clearInterval(id) }
+        }, [sid, ctx])
+
+        const loadCatalog = async () => {
+          if (catalog) return catalog
+          try {
+            const r = await ctx?.remote?.session?.modelCatalog?.()
+            const c = (r && r.ok !== false) ? (r.value ?? r) : null
+            if (c) setCatalog(c)
+            return c
+          } catch { return null }
+        }
+        useEffect(() => {
+          let alive = true
+          const loadPerm = async () => {
+            try {
+              const r = await ctx?.remote?.permissionPresets?.catalog?.()
+              if (alive && r && r.ok !== false) setPermCatalog((r.value ?? r) || null)
             } catch {}
           }
-          load()
-          const id = setInterval(load, 4000)
-          return () => { alive = false; clearInterval(id) }
-        }, [agent])
+          loadPerm()
+          const loadModels = async () => {
+            try {
+              const r = await ctx?.remote?.session?.modelCatalog?.()
+              if (alive && r && r.ok !== false) setCatalog((r.value ?? r) || null)
+            } catch {}
+          }
+          if (sid) loadModels()
+          return () => { alive = false }
+        }, [ctx, sid])
+
+        const switchModel = async (m) => {
+          if (!sid || !m) return
+          setBusy('model')
+          try {
+            const effort = m.reasoningEffort || m.reasoning?.defaultEffort
+            const r = await ctx.remote.session.selectModel({
+              sessionId: sid, provider: m.provider, model: m.id,
+              ...(effort ? { reasoningEffort: effort } : {}),
+            })
+            if (r && r.ok === false) throw new Error(r.error?.message || '切换失败')
+            notify?.(`模型已切换为 ${m.name || m.id}`)
+            setInfo((x) => x ? { ...x, model: { provider: m.provider, model: m.id } } : x)
+          } catch (e) { notify?.(`切换模型失败: ${e.message}`) }
+          finally { setBusy('') }
+        }
+        const switchPerm = async (preset) => {
+          if (!sid || !preset) return
+          setBusy('perm')
+          try {
+            await applySessionPermission(ctx, sid, preset)
+            notify?.(`权限已切换为 ${preset}`)
+            setInfo((x) => x ? { ...x, permission: preset } : x)
+          } catch (e) { notify?.(`切换权限失败: ${e.message}`) }
+          finally { setBusy('') }
+        }
+
+        const kv = (label, value) => h('div', { className: 'th-info-kv' },
+          h('span', { className: 'th-info-k' }, label),
+          h('span', { className: 'th-info-v', title: String(value ?? '') }, value === null || value === undefined || value === '' ? '—' : String(value)),
+        )
+        const section = (title, children) => h('div', { className: 'th-info-section' },
+          h('div', { className: 'th-info-sec-title' }, title), children,
+        )
+        const st = info?.stats || {}
+        const usage = info?.usage || {}
+        const ctxInfo = info?.context || {}
+        const permOptions = permCatalog?.options || []
+        const curModel = info?.model
+
         return h('div', { className: 'th-overlay', onPointerDown: (e) => { if (e.target === e.currentTarget) onClose() } },
-          h('div', { className: 'th-modal th-logs' },
+          h('div', { className: 'th-modal th-info-modal' },
             h('div', { className: 'th-form-head' },
-              h('h3', null, `${t('toolLogs')}${agent ? ` · ${agent.name}` : ''}`),
+              h('span', { className: 'th-info-emoji' }, agent?.icon || '🤖'),
+              h('h3', null, `实例信息 · ${agent?.name || 'Agent'}`),
               h('button', { className: 'th-x', onClick: onClose }, '×'),
             ),
-            h('div', { className: 'th-log-list' },
-              logs.length === 0
-                ? h('div', { style: { padding: 30, textAlign: 'center', color: 'var(--dsw-alias-label-secondary)', fontSize: 12 } }, t('noLogs'))
-                : logs.map((l) => {
-                    const a = agent || null
-                    return h('div', { className: 'th-log-item', key: l.id },
-                      h('div', { className: 'th-log-meta' },
-                        h('span', { className: 'th-log-tool' }, l.tool),
-                        a ? null : h('span', { className: 'th-log-agent' }, (l.agentId || '—').slice(0, 8)),
-                        h('span', { className: 'th-log-time' }, new Date(l.at).toLocaleTimeString()),
-                      ),
-                      h('div', { className: 'th-log-detail' }, l.detail || '—'),
-                    )
-                  }),
+            h('div', { className: 'th-info-body' },
+              section('Agent 设定',
+                kv('图标', agent?.icon), kv('名称', agent?.name),
+                kv('身份设定', agent?.identity), kv('职责边界', agent?.duties),
+                kv('禁用工具', (agent?.permissions?.denyTools || []).join('、')),
+                kv('可写文件', (agent?.permissions?.writeFiles || []).join('、')),
+                kv('可读文件', (agent?.permissions?.readFiles || []).join('、')),
+                kv('可创建 Agent', agent?.permissions?.canCreateAgent ? '是' : '否'),
+                kv('默认权限', agent?.defaultPermission || '继承宿主'),
+                kv('上下文上限自动刷新', agent?.contextLimit ? `${agent.contextLimit}%` : '关闭'),
+              ),
+              section('会话信息',
+                kv('绑定会话', sid || '未实例化'),
+                kv('会话名称', info?.title || '—'),
+                kv('所属工作区', wsTitle),
+                kv('会话统计', `${st.turns || 0} 轮 / ${st.steps || 0} 步`),
+                kv('模型用时', fmtMs(st.llmMs)),
+                kv('工具用时', fmtMs(st.toolMs)),
+                kv('首 token 平均', st.ttftSteps ? fmtMs((st.ttftMs || 0) / st.ttftSteps) : '—'),
+                kv('输出速度', st.decodeMs ? `${fmtNum((st.decodeTokens || 0) / (st.decodeMs / 1000))} tok/s` : '—'),
+              ),
+              section('Token 用量',
+                kv('未缓存输入', fmtNum(usage.uncachedInputTokens)),
+                kv('缓存读取', fmtNum(usage.cacheReadTokens)),
+                kv('缓存写入', fmtNum(usage.cacheWriteTokens)),
+                kv('输出', fmtNum(usage.outputTokens)),
+                kv('合计', fmtNum((usage.uncachedInputTokens || 0) + (usage.cacheReadTokens || 0) + (usage.cacheWriteTokens || 0) + (usage.outputTokens || 0))),
+              ),
+              section('上下文已用',
+                kv('占用', ctxInfo.window ? `${fmtNum(ctxInfo.used)} / ${fmtNum(ctxInfo.window)}（${ctxInfo.percent}%）` : (ctxInfo.used !== null ? fmtNum(ctxInfo.used) : '—')),
+              ),
+              !sid ? null : section('当前模型（可切换）',
+                h('div', { className: 'th-info-note' }, `当前：${curModel ? `${curModel.provider}/${curModel.model}` : '沿用会话默认'}`),
+                h('div', { className: 'th-info-model-list' },
+                  (catalog?.groups || []).flatMap((g) => (g.models || []).map((m) => h('button', {
+                    key: g.id + '/' + m.id,
+                    className: `th-info-opt ${curModel && curModel.provider === g.id && curModel.model === m.id ? 'on' : ''}`,
+                    disabled: busy === 'model',
+                    onClick: () => switchModel({ provider: g.id, id: m.id, name: m.name, reasoning: m.reasoning }),
+                  }, `${g.name} · ${m.name}`))),
+                ),
+                catalog === null ? h('button', { className: 'th-btn', onClick: loadCatalog, disabled: busy === 'model' }, '加载模型列表') : null,
+              ),
+              !sid ? null : section('当前权限（可切换）',
+                h('div', { className: 'th-info-note' }, `当前：${info?.permission || '—'}`),
+                h('div', { className: 'th-info-model-list' },
+                  permOptions.map((o) => h('button', {
+                    key: o.value,
+                    className: `th-info-opt ${info?.permission === o.value ? 'on' : ''}`,
+                    title: o.description || o.name,
+                    disabled: busy === 'perm',
+                    onClick: () => switchPerm(o.value),
+                  }, `${o.name}（${o.value}）`)),
+                ),
+                permOptions.length === 0 ? h('div', { className: 'th-info-note' }, '权限目录暂不可用') : null,
+              ),
             ),
           ),
         )
@@ -2470,7 +2632,7 @@
           form !== null ? h(AgentForm, { agent: form.id ? form : null, t, lang, catalog: permissionCatalog, presets, workspaceTitle, onClose: () => setForm(null), onSave: saveAgent }) : null,
           composer ? h(Composer, { agent: composer.agent, t, initialMode: composer.mode || sendDefault, onClose: () => setComposer(null), onSend: (text, mode) => sendMessage(composer.agent, text, mode) }) : null,
           refreshing ? h(RefreshModal, { agent: refreshing, t, onClose: () => setRefreshing(null), onRun: (p) => queueManualRefresh(refreshing, p) }) : null,
-          logAgent !== undefined ? h(ToolLogPanel, { t, agent: logAgent, onClose: () => setLogAgent(undefined) }) : null,
+          logAgent !== undefined ? h(InstanceInfoPanel, { t, agent: logAgent, workspaces: wsItems, ctx, notify, onClose: () => setLogAgent(undefined) }) : null,
         )
       }
 
@@ -2499,7 +2661,7 @@
           cancel: '取消', save: '保存', sendMessage: '发消息 / 派任务',
           sendModeHint: '选择投递方式：「排队」等对方当前这轮跑完再处理；「插话」立即打断并插入当前轮下一步。',
           sendQueue: '排队发送', sendSteer: '插话发送',
-          teamBoard: '团队看板', toolLogs: '工具调用日志', allAgents: '全部 Agent', noLogs: '暂无工具调用日志',
+          teamBoard: '团队看板', allAgents: '全部 Agent',
           refreshInstance: '刷新实例', refreshHint: '旧会话先按「保存进度提示词」收尾，等运行结束后自动归档；旧会话里还没处理的排队消息会自动转移到新会话；新会话会重新发送 Agent 的设定与职责边界，再发送「恢复进度提示词」。',
           refreshBackgroundHint: '点击「开始刷新」后弹窗会立即关闭，刷新在后台执行，不阻塞你继续发送消息。',
           savePrompt: '保存进度提示词', restorePrompt: '恢复进度提示词',
@@ -2538,7 +2700,7 @@
           cancel: 'Cancel', save: 'Save', sendMessage: 'Send message / task',
           sendModeHint: 'Choose delivery: "Queue" waits until the current turn finishes; "Interject" cuts in at the next step of the current turn.',
           sendQueue: 'Queue', sendSteer: 'Interject',
-          teamBoard: 'Team board', toolLogs: 'Tool call logs', allAgents: 'All agents', noLogs: 'No tool call logs',
+          teamBoard: 'Team board', allAgents: 'All agents',
           refreshInstance: 'Refresh instance', refreshHint: 'The old session wraps up with the save-progress prompt, then is archived; any unprocessed queued messages are transferred to the new session, which re-sends the agent identity and responsibilities, then receives the restore-progress prompt.',
           refreshBackgroundHint: 'The dialog closes immediately after you click Start; refresh runs in the background and does not block you from sending messages.',
           savePrompt: 'Save-progress prompt', restorePrompt: 'Restore-progress prompt',
