@@ -486,7 +486,10 @@
 .th-card-spot input, .th-card-spot textarea { cursor:text !important; }
 .th-spot-resize { position:absolute; right:0; bottom:0; width:14px; height:14px; cursor:nwse-resize !important; z-index:3; background:linear-gradient(135deg, transparent 45%, var(--dsw-alias-state-warn-primary) 45%, var(--dsw-alias-state-warn-primary) 60%, transparent 60%, transparent 72%, var(--dsw-alias-state-warn-primary) 72%, var(--dsw-alias-state-warn-primary) 86%, transparent 86%); opacity:.6; }
 .th-spot-resize:hover { opacity:1; }
-.th-spot-min, .th-spot-close { appearance:none; flex:0 0 auto; border:0; background:transparent; color:var(--dsw-alias-label-secondary); font-size:13px; line-height:1; padding:1px 4px; border-radius:4px; cursor:pointer !important; font-family:inherit; }
+.th-spot-min, .th-spot-close { appearance:none; flex:0 0 auto; display:inline-flex; align-items:center; justify-content:center; border:0; background:transparent; color:var(--dsw-alias-label-secondary); font-size:13px; line-height:1; padding:2px 5px; border-radius:4px; cursor:pointer !important; font-family:inherit; }
+/* 最小化/关闭两个窗口按钮钉在标签栏最右侧，与内容标签之间自动留白 */
+.th-spot-min { margin-left:auto; }
+.th-spot-close { margin-left:1px; }
 .th-spot-min:hover { background:var(--dsw-alias-interactive-bg-hover); color:var(--dsw-alias-brand-primary); }
 .th-spot-close:hover { background:var(--dsw-alias-interactive-bg-hover); color:var(--dsw-alias-state-error-primary); }
 .th-spot-collapsed { position:absolute; left:calc(100% + 10px); top:0; display:inline-flex; align-items:center; gap:4px; appearance:none; border:1px solid var(--dsw-alias-state-warn-primary); background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-secondary); border-radius:14px; padding:4px 9px; font-size:10px; font-family:inherit; cursor:pointer !important; white-space:nowrap; box-shadow:0 3px 10px rgba(0,0,0,.14); }
@@ -773,14 +776,14 @@
        * - question：Agent 提交的问题（选项/输入框），回答后调用 onAnswer 移除本标签；
        * - approval：检测到的系统审批，按模式只读镜像 / 在此审批 / 跳转原生。
        */
-      function SpotCard({ tabs, approvalMode, onAnswer, onDismiss, onJudge, onJump, scale = 1, sizeKey }) {
+      function SpotCard({ tabs, approvalMode, onAnswer, onDismiss, onJudge, onJump, scale = 1, sizeKey, viewState, onViewState }) {
         const list = tabs || []
         const [activeKey, setActiveKey] = useState(null)
+        // viewState 由外层按 Agent 持有：卡片「临时消息」按钮可重新打开已关闭的即时信息区。
+        const setViewState = (v) => onViewState?.(v)
         const [draft, setDraft] = useState({})
         const [approvalReason, setApprovalReason] = useState('') // 审批卡补充说明（独立字符串 state，不能复用 setDraftFor 的对象结构）
         const [qPage, setQPage] = useState(0) // 多问题分页：一页一题
-        // 面板状态：open 展开 / min 收起为小徽标 / closed 完全关闭。新内容来都自动回到 open。
-        const [viewState, setViewState] = useState('open')
         // 尺寸按 Agent 持久化，默认 210x230；拖拽右下角改宽高，屏幕位移除以缩放换算世界坐标。
         const [size, setSize] = useState(() => {
           try {
@@ -851,19 +854,22 @@
         return h('div', { className: 'th-card-spot', title: '即时信息（拖动右下角调整大小）',
           style: { width: size.w, height: size.h } },
           h('div', { className: 'th-spot-tabs' },
-            h('button', {
-              type: 'button', className: 'th-spot-min', title: '最小化（新内容会自动展开）',
-              onClick: () => setViewState('min'),
-            }, '—'),
-            h('button', {
-              type: 'button', className: 'th-spot-close', title: '关闭（新内容会自动展开）',
-              onClick: () => setViewState('closed'),
-            }, '×'),
             list.map((tab) => h('button', {
               key: tab.key,
               className: `th-spot-tab ${selected?.key === tab.key ? 'on' : ''}`,
               onClick: () => { setActiveKey(tab.key); setQPage(0) },
-            }, ({ content: '内容', question: '❓', ask: '❔', approval: '🔒' })[tab.kind] || tab.kind)),
+            }, ({ content: '📄', question: '❓', ask: '❔', approval: '🔒' })[tab.kind] || tab.kind)),
+            // 最小化/关闭两个窗口按钮钉在标签栏最右侧靠边（margin-left:auto 吸收剩余空间）。
+            h('button', {
+              type: 'button', className: 'th-spot-min', title: '最小化（新内容会自动展开）',
+              onClick: () => setViewState('min'),
+            }, h('svg', { width: 12, height: 12, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'aria-hidden': true },
+              h('path', { d: 'M5 12h14' }))),
+            h('button', {
+              type: 'button', className: 'th-spot-close', title: '关闭（新内容会自动展开）',
+              onClick: () => setViewState('closed'),
+            }, h('svg', { width: 12, height: 12, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'aria-hidden': true },
+              h('path', { d: 'M6 6l12 12M18 6L6 18' }))),
           ),
           selected ? h('div', { className: 'th-spot-content' },
             selected.kind === 'approval'
@@ -974,14 +980,15 @@
         )
       }
 
-      function AgentCard({ agent, feed, notices, statusMap, active, unreadPanels, cardSpot, approvalMode, spotScale = 1, onSpotAnswer, onSpotDismiss, onJudge, onJumpApproval, onPanelClick, onPanelDismiss, onDragStart, onMessage, onOpen, onEdit, onRemove, onStatus, onInstantiate, onRefresh, onLogs }) {
+      function AgentCard({ agent, feed, notices, statusMap, active, unreadPanels, cardSpot, spotViewState, onSpotViewState, approvalMode, spotScale = 1, onSpotAnswer, onSpotDismiss, onJudge, onJumpApproval, onPanelClick, onPanelDismiss, onDragStart, onMessage, onOpen, onEdit, onRemove, onStatus, onInstantiate, onRefresh, onLogs }) {
         const status = effectiveStatus(agent, statusMap)
         const sid = agent.sessionId
         const extra = sid ? (notices[sid] || []) : []
         const all = [...feed, ...extra.map((n) => ({ kind: n.kind, text: n.text, seq: n.ts }))]
-        // 存在未裁决的阻塞审批卡（插件工具提交、非系统镜像）时，禁用「发消息」「刷新实例」，
-        // 直到用户在卡片上点允许/拒绝（/panel/judge 移除卡后自动恢复）。
-        const blocked = (cardSpot || []).some((t) => t.kind === 'approval' && t.panel && t.panel.blocking && t.panel.source !== 'approvalWatcher')
+        // 存在未裁决的阻塞交互卡（question/approval，插件工具提交、非系统镜像）时，禁用「发消息」「刷新实例」，
+        // 直到用户在卡片上回答/裁决（/panel/answer 或 /panel/judge 移除卡后自动恢复）。
+        const blocked = (cardSpot || []).some((t) => t.panel && t.panel.blocking && t.panel.source !== 'approvalWatcher'
+          && (t.kind === 'approval' || t.kind === 'question' || t.kind === 'ask'))
         return h('div', {
           className: `th-node th-enter ${active ? 'th-node-active' : ''}`,
           style: { transform: `translate(${agent.x}px, ${agent.y}px)` },
@@ -1032,12 +1039,12 @@
                 )
               : h('div', null,
                   h('div', { className: 'th-foot' },
-                    h('button', { className: 'th-btn primary', disabled: blocked, title: blocked ? '请先完成阻塞审批' : undefined, onClick: () => onMessage(agent) }, '发消息'),
-                    h('button', { className: 'th-btn', onClick: () => onOpen(agent) }, '打开会话'),
+                    h('button', { className: 'th-btn primary', disabled: blocked, title: blocked ? '请先完成阻塞的问题/审批' : undefined, onClick: () => onMessage(agent) }, '发消息'),
+                    h('button', { className: 'th-btn', title: '重新打开临时消息', onClick: () => onSpotViewState?.('open') }, '临时消息'),
                     h('button', { className: 'th-btn', onClick: () => onLogs(agent) }, '实例信息'),
                   ),
                   h('div', { className: 'th-foot' },
-                    h('button', { className: 'th-btn', disabled: blocked, title: blocked ? '请先完成阻塞审批' : undefined, onClick: () => onRefresh(agent) }, '刷新实例'),
+                    h('button', { className: 'th-btn', disabled: blocked, title: blocked ? '请先完成阻塞的问题/审批' : undefined, onClick: () => onRefresh(agent) }, '刷新实例'),
                     h('button', { className: 'th-btn', onClick: () => onEdit(agent) }, '编辑'),
                     h('button', { className: 'th-btn danger', onClick: () => onRemove(agent) }, '移除'),
                   ),
@@ -1065,6 +1072,7 @@
           cardSpot && cardSpot.length
             ? h(SpotCard, {
                 tabs: cardSpot, approvalMode, scale: spotScale, sizeKey: agent.id,
+                viewState: spotViewState || 'open', onViewState: (v) => onSpotViewState?.(v),
                 onAnswer: onSpotAnswer, onDismiss: onSpotDismiss,
                 onJudge: (outcome, reason, panel) => onJudge?.(outcome, reason, panel),
                 onJump: onJumpApproval,
@@ -2322,9 +2330,9 @@
         return selected
       }
 
-      function AgentNode({ agent, ctx, notices, statusMap, active, unreadPanels, cardSpot, approvalMode, spotScale, onSpotAnswer, onSpotDismiss, onJudge, onJumpApproval, onPanelClick, onPanelDismiss, ...handlers }) {
+      function AgentNode({ agent, ctx, notices, statusMap, active, unreadPanels, cardSpot, spotViewState, onSpotViewState, approvalMode, spotScale, onSpotAnswer, onSpotDismiss, onJudge, onJumpApproval, onPanelClick, onPanelDismiss, ...handlers }) {
         const feed = useAgentFeed(ctx, agent.sessionId)
-        return h(AgentCard, { agent, feed, notices, statusMap, active, unreadPanels, cardSpot, approvalMode, spotScale, onSpotAnswer, onSpotDismiss, onJudge, onJumpApproval, onPanelClick, onPanelDismiss, ...handlers })
+        return h(AgentCard, { agent, feed, notices, statusMap, active, unreadPanels, cardSpot, spotViewState, onSpotViewState, approvalMode, spotScale, onSpotAnswer, onSpotDismiss, onJudge, onJumpApproval, onPanelClick, onPanelDismiss, ...handlers })
       }
 
       function TeamHubPage(props) {
@@ -2414,6 +2422,8 @@
         const [unreadByAgent, setUnreadByAgent] = useState({})
         // 卡片右侧即时信息：每个 Agent 最新一条 location='agentCard' 提交（新提交覆盖旧内容）。
         const [cardSpotByAgent, setCardSpotByAgent] = useState({})
+        // 临时消息区（即时信息）的展开状态按 Agent 持有：卡片「临时消息」按钮可在关闭后重新打开。
+        const [spotViewByAgent, setSpotViewByAgent] = useState({})
         // 从卡片新提交标题点进来时要自动加入看板展示区的记录 id。
         const [autoAddPanel, setAutoAddPanel] = useState(null)
         const userNavigatedRef = useRef(false) // 用户是否手动点过缩略图/返回列表
@@ -2996,6 +3006,8 @@
                 agents.map((a) => h(AgentNode, {
                   key: a.id, agent: a, ctx, notices, statusMap,
                   active: !!(props.compact && sidebarSessionId && a.sessionId === sidebarSessionId),
+                  spotViewState: spotViewByAgent[a.id] || 'open',
+                  onSpotViewState: (v) => setSpotViewByAgent((s) => ({ ...s, [a.id]: v })),
                   unreadPanels: unreadByAgent[a.id] || [],
                   cardSpot: [
                     ...(cardSpotByAgent[a.id] || []),

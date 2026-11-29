@@ -878,6 +878,75 @@ function registerTools(ctx, store) {
       || agents.find((a) => a.name.includes(key))
   }
 
+  /**
+   * 提交交互卡片（question / approval）并应用阻塞语义，供 submit_panel / ask / approval 三个工具共用。
+   * blocking 的语义：
+   *  - approval：阻塞=提交后立即 concludeTurn 结束本轮，用户裁决后由 /panel/judge 发新消息续跑；非阻塞=维持普通反馈。
+   *  - question：阻塞=等待用户回答并把答案作为工具返回值（随后 concludeTurn）；非阻塞=立即返回，回答后插话回 Agent。
+   */
+  const submitInteractive = async (resolved, exec, args, forcedType) => {
+    if (args.id) {
+      const existing = store.findPanel(args.id)
+      if (!existing) return `未找到看板记录 ${args.id}（无法更新）。`
+      if (existing.agentId !== resolved.id) return `无权更新该看板记录：它属于其它 Agent。`
+    }
+    const template = ['none', 'status', 'metrics', 'progress', 'custom'].includes(args.template) ? args.template : 'none'
+    // forcedType：ask/approval 专用工具强制卡片类型；submit_panel 走原推断逻辑。
+    const contentType = forcedType
+      || (args.contentType === 'approval' ? 'approval' : (args.questions?.length ? 'question' : args.contentType))
+    const panel = store.submitPanel({
+      id: args.id,
+      agentId: resolved.id,
+      agentName: resolved.name,
+      title: args.title || resolved.name,
+      template,
+      contentType,
+      content: args.content,
+      renderCode: args.renderCode,
+      layout: args.layout,
+      location: contentType === 'question' || contentType === 'approval' ? 'agentCard' : args.location,
+      questions: args.questions,
+      blocking: args.blocking,
+      timeoutMs: args.timeoutMs ?? 300000,
+    })
+    const where = panel.location === 'agentCard' ? 'Agent 卡片即时信息区' : '团队看板'
+    if (panel.contentType === 'approval' && panel.blocking) {
+      try { exec?.concludeTurn?.() } catch {}
+      return `审批请求已提交到 ${where}（id=${panel.id}），本轮已结束。请在卡片上选择「允许」或「拒绝」，结果将作为新消息继续任务。`
+    }
+    if (panel.contentType === 'question' && panel.blocking) {
+      const answer = await new Promise((resolve) => {
+        let done = false
+        const finish = (value) => {
+          if (done) return
+          done = true
+          exec?.signal?.removeEventListener?.('abort', onAbort)
+          resolve(value)
+        }
+        const onAbort = () => {
+          store.pendingAsks.delete(panel.id)
+          store.removePanel(panel.id)
+          finish({ cancelled: true })
+        }
+        const timer = setTimeout(() => {
+          store.pendingAsks.delete(panel.id)
+          store.removePanel(panel.id)
+          finish({ answers: [], timedOut: true })
+        }, panel.timeoutMs || 300000)
+        timer.unref?.()
+        store.pendingAsks.set(panel.id, { resolve: finish, timer })
+        exec?.signal?.addEventListener?.('abort', onAbort, { once: true })
+        if (exec?.signal?.aborted) onAbort()
+      })
+      try { exec?.concludeTurn?.() } catch {}
+      if (answer.cancelled) return '问题等待被取消。'
+      if (answer.timedOut) return `问题已超时（${panel.timeoutMs}ms），用户未回答。问题卡片已移除。`
+      if (answer.dismissed) return '用户跳过了该问题，问题卡片已移除。'
+      return formatAnswers(panel, answer.answers)
+    }
+    return `内容已${args.id ? '更新' : '提交'}：${panel.title} (id=${panel.id}, 类型=${panel.contentType}, template=${panel.template})，位置=${where}。${panel.contentType === 'question' ? '用户回答后将插话反馈给本 Agent。' : ''}`
+  }
+
   const tools = [
     defineTool({
       name: 'team_hub_list_agents',
@@ -1041,69 +1110,65 @@ function registerTools(ctx, store) {
         // 身份只从调用会话解析；未绑定 Agent 不是团队成员，不能冒充他人提交。
         const resolved = boundCaller(exec)
         if (!resolved) return '当前会话未绑定团队 Agent，不是团队成员，不能提交看板内容。'
-        // 带 id 时更新：只允许更新属于自己的记录，避免 Agent 篡改他人看板。
-        if (args.id) {
-          const existing = store.findPanel(args.id)
-          if (!existing) return `未找到看板记录 ${args.id}（无法更新）。`
-          if (existing.agentId !== resolved.id) return `无权更新该看板记录：它属于其它 Agent。`
-        }
-        const template = ['none', 'status', 'metrics', 'progress', 'custom'].includes(args.template) ? args.template : 'none'
-        const panel = store.submitPanel({
-          id: args.id,
-          agentId: resolved.id,
-          agentName: resolved.name,
-          title: args.title || resolved.name,
-          template,
-          // 有 questions 且未显式指定 approval 时按 question 处理；approval 要保留审批类型。
-          contentType: args.contentType === 'approval' ? 'approval' : (args.questions?.length ? 'question' : args.contentType),
-          content: args.content,
-          renderCode: args.renderCode,
-          layout: args.layout,
-          location: args.location,
-          questions: args.questions,
-          blocking: args.blocking,
-          timeoutMs: args.timeoutMs ?? 300000,
-        })
-        const where = panel.location === 'agentCard' ? 'Agent 卡片即时信息区' : '团队看板'
-        // 阻塞式审批：提交卡片后立即结束本轮、不等待结果；卡片存在期间前端禁用发消息/刷新，
-        // 用户在卡片上点允许/拒绝后由 /panel/judge 发一条带结果的新消息继续任务。
-        if (panel.contentType === 'approval' && panel.blocking) {
-          try { exec?.concludeTurn?.() } catch {}
-          return `审批请求已提交到 ${where}（id=${panel.id}），本轮已结束。请在卡片上选择「允许」或「拒绝」，结果将作为新消息继续任务。`
-        }
-        // 阻塞式问题：等待用户在卡片上回答（或超时），把答案作为工具返回值。
-        if (panel.contentType === 'question' && panel.blocking) {
-          const answer = await new Promise((resolve) => {
-            let done = false
-            const finish = (value) => {
-              if (done) return
-              done = true
-              exec?.signal?.removeEventListener?.('abort', onAbort)
-              resolve(value)
-            }
-            const onAbort = () => {
-              store.pendingAsks.delete(panel.id)
-              store.removePanel(panel.id)
-              finish({ cancelled: true })
-            }
-            const timer = setTimeout(() => {
-              store.pendingAsks.delete(panel.id)
-              store.removePanel(panel.id)
-              finish({ answers: [], timedOut: true })
-            }, panel.timeoutMs || 300000)
-            timer.unref?.()
-            store.pendingAsks.set(panel.id, { resolve: finish, timer })
-            exec?.signal?.addEventListener?.('abort', onAbort, { once: true })
-            if (exec?.signal?.aborted) onAbort()
-          })
-          // 阻塞提问：拿到回答（或取消/超时）后标记本轮结束，Agent 不再继续推理。
-          try { exec?.concludeTurn?.() } catch {}
-          if (answer.cancelled) return '问题等待被取消。'
-          if (answer.timedOut) return `问题已超时（${panel.timeoutMs}ms），用户未回答。问题卡片已移除。`
-          if (answer.dismissed) return '用户跳过了该问题，问题卡片已移除。'
-          return formatAnswers(panel, answer.answers)
-        }
-        return `内容已${args.id ? '更新' : '提交'}：${panel.title} (id=${panel.id}, 类型=${panel.contentType}, template=${panel.template})，位置=${where}。${panel.contentType === 'question' ? '用户回答后将插话反馈给本 Agent。' : ''}`
+        return submitInteractive(resolved, exec, args)
+      },
+    }),
+    defineTool({
+      name: 'team_hub_ask',
+      description: '向用户提问：在本 Agent 卡片的临时消息区创建「❔」问题卡。blocking=true 时结束本轮并等待用户回答，答案作为本工具返回值（新一轮续跑）；blocking=false 时立即返回，用户回答后以插话反馈。',
+      parameters: {
+        questions: {
+          type: 'array', required: true,
+          items: {
+            type: 'object', additionalProperties: false,
+            properties: {
+              id: { type: 'string', description: '问题 id（同一批内唯一）' },
+              question: { type: 'string', required: true, description: '问题正文' },
+              detail: { type: 'string', description: '补充说明（可选）' },
+              header: { type: 'string', description: '短标题/分组（可选）' },
+              options: {
+                type: 'array',
+                items: {
+                  type: 'object', additionalProperties: false,
+                  properties: {
+                    label: { type: 'string', required: true, description: '选项文字' },
+                    description: { type: 'string', description: '选项说明（可选）' },
+                  },
+                },
+                description: '选项列表；不填则只有输入框',
+              },
+              multiSelect: { type: 'boolean', description: '是否多选，默认 false' },
+              input: { type: 'boolean', description: '是否允许自由文本输入（输入框），默认 false' },
+            },
+          },
+          description: '问题列表（1~20 个）。',
+        },
+        title: { type: 'string', description: '卡片标题（可选，缺省用 Agent 名称）' },
+        blocking: { type: 'boolean', description: '是否阻塞：true=结束本轮并等待用户回答后把答案作为返回值；false（默认）=立即返回，回答后插话反馈。' },
+        timeoutMs: { type: 'number', description: 'blocking=true 时的最长等待毫秒数（默认 300000，上限 3600000）。' },
+      },
+      output: jsonOut,
+      async execute(args, exec) {
+        const resolved = boundCaller(exec)
+        if (!resolved) return '当前会话未绑定团队 Agent，不是团队成员，不能提问。'
+        return submitInteractive(resolved, exec, { ...args, contentType: 'question' }, 'question')
+      },
+    }),
+    defineTool({
+      name: 'team_hub_approval',
+      description: '向用户提交审批卡：在本 Agent 卡片的临时消息区创建「🔒」审批卡，用户点允许/拒绝并填补充说明。blocking=true 时提交后立即结束本轮（卡片存在期间禁用发消息/刷新），裁决后以新消息续跑；blocking=false 时保持当前行为不阻塞。',
+      parameters: {
+        question: { type: 'string', required: true, description: '审批事项正文（显示在卡片上）' },
+        detail: { type: 'string', description: '补充说明（可选）' },
+        title: { type: 'string', description: '卡片标题（可选，缺省用 Agent 名称）' },
+        blocking: { type: 'boolean', description: '是否阻塞：true=提交后立即结束本轮，用户裁决后以新消息续跑；false（默认）=不阻塞，保持当前行为。' },
+      },
+      output: jsonOut,
+      async execute(args, exec) {
+        const resolved = boundCaller(exec)
+        if (!resolved) return '当前会话未绑定团队 Agent，不是团队成员，不能提交审批。'
+        const questions = [{ id: 'approval', question: args.question, ...(args.detail ? { detail: args.detail } : {}) }]
+        return submitInteractive(resolved, exec, { ...args, questions }, 'approval')
       },
     }),
   ]
