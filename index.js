@@ -1196,5 +1196,18 @@ export function apply(ctx) {
   part('工具', () => registerTools(ctx, store))
   part('权限', () => registerPolicies(ctx, store))
   part('审批监视', () => registerApprovalWatcher(ctx, store))
+  // 迁移：旧版本从会话创建的 Agent 可能没有 workspaceId，画布按工作区过滤时就看不到。
+  // 等 workspaceRegistry 就绪后按 sessionId 反查补上（冷启动 ctx.get 可能拿不到服务）。
+  ctx.inject(['workspaceRegistry'], (svcCtx) => {
+    try {
+      const registry = svcCtx.get('workspaceRegistry')
+      const list = registry?.list?.() || []
+      for (const a of store.snapshot().agents) {
+        if (a.workspaceId || !a.sessionId) continue
+        const ws = list.find((w) => (w.sessionIds || []).includes(a.sessionId))
+        if (ws) store.upsertAgent({ ...a, workspaceId: ws.id })
+      }
+    } catch (error) { warn('工作区迁移失败:', error?.message) }
+  })
   log(`已加载；看板文件 ${store.file}`)
 }
