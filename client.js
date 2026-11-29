@@ -1801,9 +1801,11 @@
         .md blockquote{margin:9px 0;padding:6px 12px;border-left:3px solid #9bb4e0;background:#f6f9ff;color:#4a5568;border-radius:0 6px 6px 0}
         .md ul,.md ol{margin:7px 0;padding-left:22px}.md li{margin:3px 0}
         .md hr{border:0;border-top:1px solid #eceff5;margin:12px 0}
-        /* table (csv / md table) */
-        table{border-collapse:collapse;width:100%;font-size:12px;margin:2px 0}
-        th,td{border:1px solid #e6e9f0;padding:7px 10px;text-align:left}
+        /* table (csv / md table)：宽表格在 iframe 内横向滚动，不挤压单元格、不撑破面板 */
+        table{display:block;max-width:100%;width:max-content;min-width:100%;overflow-x:auto;border-collapse:collapse;font-size:12px;margin:2px 0;scrollbar-width:thin;scrollbar-color:rgba(120,140,180,.45) transparent}
+        table::-webkit-scrollbar{height:6px}table::-webkit-scrollbar-track{background:transparent}
+        table::-webkit-scrollbar-thumb{background:rgba(120,140,180,.45);border-radius:3px}
+        th,td{border:1px solid #e6e9f0;padding:7px 10px;text-align:left;white-space:nowrap}
         th{background:#f2f6fd;color:#24406e;font-weight:650;position:sticky;top:0}
         tr:nth-child(even) td{background:#fafbfe}
         /* list */
