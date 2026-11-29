@@ -251,7 +251,8 @@
       const approvalResolvers = new Map()
       // 系统 ask（user-questions/request）待答状态也放工厂层：主面板与右侧栏各注册一个 $on，
       // waterfall 只有第一个监听器收到事件，待答必须共享，不能放单个组件 state。
-      const askState = new Map() // sid -> { questions, resolve }
+      const askState = new Map() // sid -> { questions, resolve } 接管模式（可回答）
+      const askMirrorMap = new Map() // sid -> { questions } 镜像模式（只读，原生 UI 回答）
       const askSubscribers = new Set()
       const emitAsk = () => { for (const fn of askSubscribers) fn() }
       function answerAsk(sid, answers) {
@@ -310,9 +311,17 @@
               multiSelect: q.multiSelect === true,
               input: true, // 系统 ask 统一给输入框（原生也支持 custom）
             }))
-            // 镜像模式：只记录到气泡通知，交还原生 UI。
+            // 镜像模式：只读标签镜像到临时区 + 记录气泡，交还原生 UI 回答。
             push('question', request)
-            if (mode !== 'takeover' && mode !== 'mirrorTakeover') return next()
+            if (mode !== 'takeover' && mode !== 'mirrorTakeover') {
+              askMirrorMap.set(sid, { questions })
+              emitAsk()
+              if (request.signal) {
+                if (request.signal.aborted) { askMirrorMap.delete(sid); emitAsk() }
+                else request.signal.addEventListener('abort', () => { askMirrorMap.delete(sid); emitAsk() }, { once: true })
+              }
+              return next()
+            }
             return new Promise((resolve) => {
               let done = false
               const settle = (answers) => {
@@ -350,7 +359,10 @@
           askSubscribers.add(fn)
           return () => askSubscribers.delete(fn)
         }, [])
-        return Array.from(askState.entries()).map(([sid, st]) => ({ sid, ...st }))
+        return [
+          ...Array.from(askState.entries()).map(([sid, st]) => ({ sid, ...st, readOnly: false })),
+          ...Array.from(askMirrorMap.entries()).map(([sid, st]) => ({ sid, ...st, readOnly: true })),
+        ]
       }
 
       /* ----------------------------------------------------------- 图标 */
@@ -448,10 +460,15 @@
 .th-unread-item, .th-unread-dismiss { cursor:pointer !important; }
 /* Agent 卡片右侧外部：即时信息区（最新一条覆盖旧内容） */
 .th-card-spot { position:absolute; left:calc(100% + 10px); top:0; width:210px; display:flex; flex-direction:column; background:var(--dsw-alias-bg-layer-1); border:1px solid var(--dsw-alias-state-warn-primary); border-radius:10px; box-shadow:0 4px 14px rgba(0,0,0,.16); overflow:hidden; cursor:default; animation:th-pop .28s ease both; }
-.th-spot-tabs { flex:0 0 auto; display:flex; gap:2px; padding:3px 4px; border-bottom:1px solid var(--dsw-alias-border-l1); background:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 8%, transparent); overflow-x:auto; }
+.th-spot-tabs { flex:0 0 auto; display:flex; gap:2px; padding:3px 4px; border-bottom:1px solid var(--dsw-alias-border-l1); background:color-mix(in srgb, var(--dsw-alias-state-warn-primary) 8%, transparent); overflow-x:auto; scrollbar-width:none; -ms-overflow-style:none; }
+.th-spot-tabs::-webkit-scrollbar { display:none; }
 .th-spot-tab { appearance:none; flex:0 0 auto; border:0; border-radius:5px; padding:2px 7px; font-size:10px; font-weight:700; color:var(--dsw-alias-label-secondary); background:transparent; font-family:inherit; }
 .th-spot-tab.on { color:var(--dsw-alias-bg-base); background:var(--dsw-alias-state-warn-primary); }
-.th-spot-content { flex:1 1 auto; min-height:0; overflow-y:auto; }
+.th-spot-content { flex:1 1 auto; min-height:0; overflow-y:auto; scrollbar-width:thin; scrollbar-color:var(--dsw-alias-scrollbar-bg-l2, var(--dsw-alias-border-l2)) transparent; }
+.th-spot-content::-webkit-scrollbar { width:5px; }
+.th-spot-content::-webkit-scrollbar-track { background:transparent; }
+.th-spot-content::-webkit-scrollbar-thumb { background:var(--dsw-alias-scrollbar-bg-l2, var(--dsw-alias-border-l2)); border-radius:3px; }
+.th-spot-content::-webkit-scrollbar-thumb:hover { background:var(--dsw-alias-scrollbar-hover, var(--dsw-alias-brand-primary)); }
 .th-spot-body { height:100%; min-height:120px; overflow:hidden; background:var(--dsw-alias-bg-layer-2); }
 .th-spot-frame { width:100%; height:100%; border:0; display:block; background:#fff; }
 .th-spot-qtitle { display:flex; align-items:center; gap:5px; padding:4px 7px; font-size:10px; color:var(--dsw-alias-label-secondary); border-bottom:1px solid var(--dsw-alias-border-l1); background:var(--dsw-alias-bg-layer-2); }
@@ -464,6 +481,7 @@
 .th-spot-pager { display:flex; align-items:center; justify-content:center; gap:6px; font-size:10px; color:var(--dsw-alias-label-secondary); padding-bottom:3px; border-bottom:1px solid var(--dsw-alias-border-l1); }
 .th-spot-pager button { appearance:none; border:1px solid var(--dsw-alias-border-l2); background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); border-radius:5px; width:20px; height:18px; line-height:1; cursor:pointer; font-size:12px; }
 .th-spot-pager button:disabled { opacity:.35; cursor:not-allowed; }
+.th-spot-note { font-size:10px; color:var(--dsw-alias-label-secondary); padding:5px 6px; border-radius:5px; background:var(--dsw-alias-bg-layer-2); text-align:center; }
 .th-spot-options { display:flex; flex-direction:column; gap:3px; margin-top:3px; }
 .th-spot-option { display:flex; align-items:center; gap:6px; width:100%; text-align:left; appearance:none; border:1px solid var(--dsw-alias-border-l2); border-radius:6px; background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-primary); font-size:10.5px; font-family:inherit; cursor:pointer !important; padding:5px 7px; line-height:1.35; transition:all .14s ease; }
 .th-spot-option:hover { border-color:var(--dsw-alias-brand-primary); background:var(--dsw-alias-interactive-bg-hover); }
@@ -475,14 +493,15 @@
 .th-spot-option-desc { flex:1 1 auto; color:var(--dsw-alias-label-secondary); font-size:9.5px; }
 .th-spot-actions { display:flex; gap:4px; flex-wrap:wrap; margin-top:3px; }
 .th-spot-actions .th-btn { flex:1 1 auto; min-width:60px; padding:4px 8px; font-size:11px; }
-.th-card-spot textarea.th-spot-input { min-height:36px; padding:5px 7px; line-height:1.3; }
+.th-card-spot textarea.th-spot-input { min-height:36px; margin-top:5px; padding:5px 7px; line-height:1.3; }
 .th-spot-empty { padding:8px; text-align:center; font-size:10px; color:var(--dsw-alias-label-secondary); }
 .th-card-spot, .th-card-spot * { cursor:default !important; }
 .th-spot-tab, .th-spot-option, .th-spot-actions .th-btn, .th-card-spot input, .th-card-spot textarea { cursor:pointer !important; }
 .th-card-spot input, .th-card-spot textarea { cursor:text !important; }
 .th-spot-resize { position:absolute; right:0; bottom:0; width:14px; height:14px; cursor:nwse-resize !important; z-index:3; background:linear-gradient(135deg, transparent 45%, var(--dsw-alias-state-warn-primary) 45%, var(--dsw-alias-state-warn-primary) 60%, transparent 60%, transparent 72%, var(--dsw-alias-state-warn-primary) 72%, var(--dsw-alias-state-warn-primary) 86%, transparent 86%); opacity:.6; }
 .th-spot-resize:hover { opacity:1; }
-.th-spot-close { appearance:none; flex:0 0 auto; border:0; background:transparent; color:var(--dsw-alias-label-secondary); font-size:13px; line-height:1; padding:1px 4px; border-radius:4px; cursor:pointer !important; font-family:inherit; }
+.th-spot-min, .th-spot-close { appearance:none; flex:0 0 auto; border:0; background:transparent; color:var(--dsw-alias-label-secondary); font-size:13px; line-height:1; padding:1px 4px; border-radius:4px; cursor:pointer !important; font-family:inherit; }
+.th-spot-min:hover { background:var(--dsw-alias-interactive-bg-hover); color:var(--dsw-alias-brand-primary); }
 .th-spot-close:hover { background:var(--dsw-alias-interactive-bg-hover); color:var(--dsw-alias-state-error-primary); }
 .th-spot-collapsed { position:absolute; left:calc(100% + 10px); top:0; display:inline-flex; align-items:center; gap:4px; appearance:none; border:1px solid var(--dsw-alias-state-warn-primary); background:var(--dsw-alias-bg-layer-1); color:var(--dsw-alias-label-secondary); border-radius:14px; padding:4px 9px; font-size:10px; font-family:inherit; cursor:pointer !important; white-space:nowrap; box-shadow:0 3px 10px rgba(0,0,0,.14); }
 .th-spot-collapsed:hover { color:var(--dsw-alias-state-warn-primary); }
@@ -773,7 +792,8 @@
         const [activeKey, setActiveKey] = useState(null)
         const [draft, setDraft] = useState({})
         const [qPage, setQPage] = useState(0) // 多问题分页：一页一题
-        const [closed, setClosed] = useState(false) // 手动关闭；新内容来自动重开
+        // 面板状态：open 展开 / min 收起为小徽标 / closed 完全关闭。新内容来都自动回到 open。
+        const [viewState, setViewState] = useState('open')
         // 尺寸按 Agent 持久化，默认 210x230；拖拽右下角改宽高，屏幕位移除以缩放换算世界坐标。
         const [size, setSize] = useState(() => {
           try {
@@ -816,7 +836,7 @@
           }
           const fresh = keys.filter((k) => !seenKeysRef.current.includes(k))
           seenKeysRef.current = keys
-          if (fresh.length) setClosed(false) // 新提交自动重开，避免漏看
+          if (fresh.length) setViewState('open') // 新提交自动重开，避免漏看
           const freshTab = list.find((t) => fresh.includes(t.key) && (t.kind === 'question' || t.kind === 'approval' || t.kind === 'ask'))
           if (freshTab) setActiveKey(freshTab.key)
         }, [list.map((t) => t.key).join(',')])
@@ -826,7 +846,7 @@
         const setDraftFor = (qid, patch) => setDraft((d) => ({ ...d, [qid]: { ...(d[qid] || {}), ...patch } }))
         const questionsOf = (tab) => (tab.kind === 'ask' ? tab.questions : (tab.panel?.questions || []))
         const submitQuestion = () => {
-          if (!selected || (selected.kind !== 'question' && selected.kind !== 'ask')) return
+          if (!selected || (selected.kind !== 'question' && selected.kind !== 'ask') || selected.readOnly) return
           const answers = questionsOf(selected).map((q) => {
             const v = draft[q.id] || {}
             return { id: q.id, selected: Array.isArray(v.selected) ? v.selected : (v.selected ? [v.selected] : []), custom: v.custom || '' }
@@ -834,18 +854,24 @@
           onAnswer?.(selected.panel || selected, answers)
         }
         const canTakeover = approvalMode === 'takeover' || approvalMode === 'mirrorTakeover'
-        if (closed) {
+        if (viewState !== 'open') {
+          // 完全关闭：无徽标，直到有新内容；最小化：保留可点小徽标。
+          if (viewState === 'closed') return null
           return h('button', {
             className: 'th-spot-collapsed', title: '展开即时信息',
-            onClick: () => setClosed(false),
+            onClick: () => setViewState('open'),
           }, '⚡ 即时信息', list.length ? h('span', { className: 'th-spot-collapsed-count' }, list.length) : null)
         }
         return h('div', { className: 'th-card-spot', title: '即时信息（拖动右下角调整大小）',
           style: { width: size.w, height: size.h } },
           h('div', { className: 'th-spot-tabs' },
             h('button', {
+              type: 'button', className: 'th-spot-min', title: '最小化（新内容会自动展开）',
+              onClick: () => setViewState('min'),
+            }, '—'),
+            h('button', {
               type: 'button', className: 'th-spot-close', title: '关闭（新内容会自动展开）',
-              onClick: () => setClosed(true),
+              onClick: () => setViewState('closed'),
             }, '×'),
             list.map((tab) => h('button', {
               key: tab.key,
@@ -854,10 +880,6 @@
             }, ({ content: '内容', question: '❓', ask: '❔', approval: '🔒' })[tab.kind] || tab.kind)),
           ),
           selected ? h('div', { className: 'th-spot-content' },
-            h('div', { className: 'th-spot-qtitle' },
-              h('span', { className: 'th-spot-qtype' }, ({ content: '内容', question: '提问', ask: '系统提问', approval: '审批' })[selected.kind] || ''),
-              h('span', null, (selected.panel?.title) || (selected.kind === 'ask' ? '系统提问' : '即时信息')),
-            ),
             selected.kind === 'approval'
               ? h('div', { className: 'th-spot-q' },
                   h('div', { className: 'th-spot-question' }, (selected.panel.questions || [])[0]?.question || '审批请求'),
@@ -920,10 +942,12 @@
                         onChange: (e) => setDraftFor(q.id, { custom: e.target.value }),
                       }) : null,
                     ) : null,
-                    h('div', { className: 'th-spot-actions' },
-                      h('button', { className: 'th-btn primary', onClick: submitQuestion }, '提交回答'),
-                      h('button', { className: 'th-btn', onClick: () => onDismiss?.(selected.panel || selected) }, '跳过'),
-                    ),
+                    selected.readOnly
+                      ? h('div', { className: 'th-spot-note' }, '只读镜像：请在原生会话中回答')
+                      : h('div', { className: 'th-spot-actions' },
+                          h('button', { className: 'th-btn primary', onClick: submitQuestion }, '提交回答'),
+                          h('button', { className: 'th-btn', onClick: () => onDismiss?.(selected.panel || selected) }, '跳过'),
+                        ),
                     )
                   })()
                 : h('div', { className: 'th-spot-body' },
@@ -2967,7 +2991,7 @@
                   unreadPanels: unreadByAgent[a.id] || [],
                   cardSpot: [
                     ...(cardSpotByAgent[a.id] || []),
-                    ...askList.filter((x) => x.sid === a.sessionId).map((x) => ({ key: 'ask-' + x.sid, kind: 'ask', questions: x.questions })),
+                    ...askList.filter((x) => x.sid === a.sessionId).map((x) => ({ key: 'ask-' + x.sid, kind: 'ask', questions: x.questions, readOnly: x.readOnly })),
                   ],
                   approvalMode: settings.approvalMode || 'mirror',
                   spotScale: zoom,

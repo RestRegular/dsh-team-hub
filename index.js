@@ -971,8 +971,8 @@ function registerTools(ctx, store) {
         },
         contentType: {
           type: 'string',
-          enum: ['plaintext', 'markdown', 'html', 'csv', 'list', 'json', 'question'],
-          description: "内容类型，默认 plaintext。plaintext/markdown/html/csv/list/json 为展示型；question=问题卡片（配合 questions 参数），在 Agent 卡片右侧单独标签展示，用户回答后自动移除。",
+          enum: ['plaintext', 'markdown', 'html', 'csv', 'list', 'json', 'question', 'approval'],
+          description: "内容类型，默认 plaintext。plaintext/markdown/html/csv/list/json 为展示型；question=问题卡片（配合 questions 参数），approval=审批卡片（配合 questions），都在 Agent 卡片右侧单独标签展示，处理/回答后自动移除。",
         },
         content: { type: 'string', description: '提交的数据/正文（question 类型可省略，用 questions 代替）' },
         questions: {
@@ -1033,7 +1033,8 @@ function registerTools(ctx, store) {
           agentName: resolved.name,
           title: args.title || resolved.name,
           template,
-          contentType: args.questions?.length ? 'question' : args.contentType,
+          // 有 questions 且未显式指定 approval 时按 question 处理；approval 要保留审批类型。
+          contentType: args.contentType === 'approval' ? 'approval' : (args.questions?.length ? 'question' : args.contentType),
           content: args.content,
           renderCode: args.renderCode,
           layout: args.layout,
@@ -1068,6 +1069,8 @@ function registerTools(ctx, store) {
             exec?.signal?.addEventListener?.('abort', onAbort, { once: true })
             if (exec?.signal?.aborted) onAbort()
           })
+          // 阻塞提问：拿到回答（或取消/超时）后标记本轮结束，Agent 不再继续推理。
+          try { exec?.concludeTurn?.() } catch {}
           if (answer.cancelled) return '问题等待被取消。'
           if (answer.timedOut) return `问题已超时（${panel.timeoutMs}ms），用户未回答。问题卡片已移除。`
           if (answer.dismissed) return '用户跳过了该问题，问题卡片已移除。'
