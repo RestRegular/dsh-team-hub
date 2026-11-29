@@ -73,8 +73,6 @@ function loadBoard(file) {
 function createStore() {
   const file = boardPath()
   let board = loadBoard(file)
-  // 阻塞式提问：panelId -> { resolve, timer }，用户回答后由 /panel/answer 唤醒等待中的工具。
-  const pendingAsks = new Map()
   const save = () => {
     try {
       mkdirSync(dirname(file), { recursive: true })
@@ -96,7 +94,7 @@ function createStore() {
   const findAgent = (id) => board.agents.find((a) => a.id === id)
   const findBySession = (sessionId) => board.agents.find((a) => a.sessionId === sessionId)
   return {
-    file, snapshot, save, findAgent, findBySession, pendingAsks,
+    file, snapshot, save, findAgent, findBySession,
     getSettings() {
       return { presets: JSON.parse(JSON.stringify(board.presets || {})), settings: JSON.parse(JSON.stringify(board.settings || {})) }
     },
@@ -269,8 +267,8 @@ function createStore() {
               input: q?.input === true, // 允许自由文本输入（输入框）
             })) : [])
           : undefined,
-        // question/approval 都支持 blocking：approval 的阻塞语义是「提交后立即结束本轮、禁用卡片操作，
-        // 用户提交审批后以带结果的新消息继续」，不在 Host 侧等待（与 question 的 pendingAsks 等待不同）。
+        // question/approval 都支持 blocking：阻塞语义统一为「提交后立即结束本轮、禁用卡片操作，
+        // 用户回答/裁决后以带结果的新消息开新一轮续跑」，不在 Host 侧等待。
         blocking: ['question', 'approval'].includes(qType) ? blocking === true : false,
         timeoutMs: ['question', 'approval'].includes(qType) && Number.isFinite(timeoutMs) ? Math.min(Math.max(timeoutMs, 1000), 3_600_000) : undefined,
         source: source === 'approvalWatcher' ? 'approvalWatcher' : (existing?.source ?? undefined),
@@ -783,34 +781,37 @@ function mountApi(ctx, store) {
           if (path === '/panel' && method === 'DELETE') {
             return writeJson(res, { ok: true, value: store.removePanel(url.searchParams.get('id')) })
           }
-          // 回答卡片上的 question：唤醒阻塞中的工具 / 非阻塞则插话回 Agent，然后移除卡片。
+          // 回答卡片上的 question：阻塞卡发带答案的新消息续跑（本轮已结束）；非阻塞卡插话回当前轮；然后移除卡片。
           if (path === '/panel/answer' && method === 'POST') {
             const body = await readBody(req)
             const panel = store.findPanel(body.id)
             if (!panel) return writeJson(res, { ok: false, error: { message: '记录不存在或已被移除' } }, 404)
             const answers = Array.isArray(body.answers) ? body.answers.slice(0, 20) : []
-            // 唤醒阻塞等待（若有）；未阻塞则把回答插话回目标 Agent。
-            const waiting = store.pendingAsks.get(body.id)
-            if (waiting) {
-              clearTimeout(waiting.timer)
-              store.pendingAsks.delete(body.id)
-              waiting.resolve({ answers })
-            } else if (panel.blocking !== true && panel.agentId) {
-              const agent = store.findAgent(panel.agentId)
-              const text = formatAnswers(panel, answers)
-              if (agent) await sessionPrompt(ctx, agent, text, 'steer')
+            const agent = panel.agentId && store.findAgent(panel.agentId)
+            if (panel.blocking === true) {
+              // 阻塞提问：上一轮提交时已 concludeTurn，这里用新消息开一轮续跑。
+              if (agent?.sessionId) {
+                try { await sessionPrompt(ctx, agent, formatAnswers(panel, answers), 'queue') }
+                catch (error) { warn('阻塞提问结果消息发送失败:', error?.message) }
+              }
+            } else if (agent?.sessionId) {
+              // 非阻塞：插话回当前轮。
+              try { await sessionPrompt(ctx, agent, formatAnswers(panel, answers), 'steer') }
+              catch (error) { warn('提问结果消息发送失败:', error?.message) }
             }
             store.removePanel(body.id)
             return writeJson(res, { ok: true, value: true })
           }
-          // 放弃 question（跳过/取消）：同样唤醒阻塞工具（空回答）并移除卡片。
+          // 放弃 question（跳过）：阻塞卡发一条「已跳过」新消息让 Agent 续跑，再移除卡片。
           if (path === '/panel/dismiss' && method === 'POST') {
             const body = await readBody(req)
-            const waiting = store.pendingAsks.get(body.id)
-            if (waiting) {
-              clearTimeout(waiting.timer)
-              store.pendingAsks.delete(body.id)
-              waiting.resolve({ answers: [], dismissed: true })
+            const panel = store.findPanel(body.id)
+            if (panel?.blocking === true) {
+              const agent = panel.agentId && store.findAgent(panel.agentId)
+              if (agent?.sessionId) {
+                try { await sessionPrompt(ctx, agent, `【问题回答·${panel.title || '团队提问'}】用户跳过了该问题。`, 'queue') }
+                catch (error) { warn('跳过提问结果消息发送失败:', error?.message) }
+              }
             }
             store.removePanel(body.id)
             return writeJson(res, { ok: true, value: true })
@@ -882,7 +883,7 @@ function registerTools(ctx, store) {
    * 提交交互卡片（question / approval）并应用阻塞语义，供 submit_panel / ask / approval 三个工具共用。
    * blocking 的语义：
    *  - approval：阻塞=提交后立即 concludeTurn 结束本轮，用户裁决后由 /panel/judge 发新消息续跑；非阻塞=维持普通反馈。
-   *  - question：阻塞=等待用户回答并把答案作为工具返回值（随后 concludeTurn）；非阻塞=立即返回，回答后插话回 Agent。
+   *  - question：阻塞=提交后立即 concludeTurn 结束本轮，用户回答后由 /panel/answer 发带答案的新消息续跑；非阻塞=立即返回，回答后插话回 Agent。
    */
   const submitInteractive = async (resolved, exec, args, forcedType) => {
     if (args.id) {
@@ -915,34 +916,10 @@ function registerTools(ctx, store) {
       return `审批请求已提交到 ${where}（id=${panel.id}），本轮已结束。请在卡片上选择「允许」或「拒绝」，结果将作为新消息继续任务。`
     }
     if (panel.contentType === 'question' && panel.blocking) {
-      const answer = await new Promise((resolve) => {
-        let done = false
-        const finish = (value) => {
-          if (done) return
-          done = true
-          exec?.signal?.removeEventListener?.('abort', onAbort)
-          resolve(value)
-        }
-        const onAbort = () => {
-          store.pendingAsks.delete(panel.id)
-          store.removePanel(panel.id)
-          finish({ cancelled: true })
-        }
-        const timer = setTimeout(() => {
-          store.pendingAsks.delete(panel.id)
-          store.removePanel(panel.id)
-          finish({ answers: [], timedOut: true })
-        }, panel.timeoutMs || 300000)
-        timer.unref?.()
-        store.pendingAsks.set(panel.id, { resolve: finish, timer })
-        exec?.signal?.addEventListener?.('abort', onAbort, { once: true })
-        if (exec?.signal?.aborted) onAbort()
-      })
+      // 与审批一致：提交后立刻结束本轮、不等待回答。用户回答/跳过后由 /panel/answer、
+      // /panel/dismiss 发一条带答案的新消息（queue=followup）开新一轮续跑。
       try { exec?.concludeTurn?.() } catch {}
-      if (answer.cancelled) return '问题等待被取消。'
-      if (answer.timedOut) return `问题已超时（${panel.timeoutMs}ms），用户未回答。问题卡片已移除。`
-      if (answer.dismissed) return '用户跳过了该问题，问题卡片已移除。'
-      return formatAnswers(panel, answer.answers)
+      return `问题已提交到 ${where}（id=${panel.id}），本轮已结束。请在卡片上回答，结果将作为新消息继续任务。`
     }
     return `内容已${args.id ? '更新' : '提交'}：${panel.title} (id=${panel.id}, 类型=${panel.contentType}, template=${panel.template})，位置=${where}。${panel.contentType === 'question' ? '用户回答后将插话反馈给本 Agent。' : ''}`
   }
@@ -1046,7 +1023,7 @@ function registerTools(ctx, store) {
     }),
     defineTool({
       name: 'team_hub_submit_panel',
-      description: '以本会话绑定的 Agent 身份提交或更新内容：默认提交到团队看板（长期留存），也可提交到本 Agent 卡片右侧即时信息区。contentType=question 可提交「问题+选项/输入框」让用户回答：blocking=true 时本工具会等待用户回答并把结果作为返回值（同步得到答案）；blocking=false（默认）时立即返回，用户回答后以插话形式反馈给本 Agent。contentType=approval 可提交审批卡（配合 questions）：blocking=true 时提交后立即结束本轮，卡片存在期间禁用该 Agent 的发消息/刷新，用户在卡片点允许/拒绝后以带审批结果的新消息继续任务；blocking=false 为非阻塞审批。带 id 时更新自己已提交的那条记录。',
+      description: '以本会话绑定的 Agent 身份提交或更新内容：默认提交到团队看板（长期留存），也可提交到本 Agent 卡片右侧即时信息区。contentType=question 可提交「问题+选项/输入框」让用户回答：blocking=true 时提交后立即结束本轮，用户回答后以带答案的新消息继续任务；blocking=false（默认）时立即返回，用户回答后以插话形式反馈给本 Agent。contentType=approval 可提交审批卡（配合 questions）：blocking=true 时提交后立即结束本轮，卡片存在期间禁用该 Agent 的发消息/刷新，用户在卡片点允许/拒绝后以带审批结果的新消息继续任务；blocking=false 为非阻塞审批。带 id 时更新自己已提交的那条记录。',
       parameters: {
         location: {
           type: 'string', enum: ['board', 'agentCard'],
@@ -1115,7 +1092,7 @@ function registerTools(ctx, store) {
     }),
     defineTool({
       name: 'team_hub_ask',
-      description: '向用户提问：在本 Agent 卡片的临时消息区创建「❔」问题卡。blocking=true 时结束本轮并等待用户回答，答案作为本工具返回值（新一轮续跑）；blocking=false 时立即返回，用户回答后以插话反馈。',
+      description: '向用户提问：在本 Agent 卡片的临时消息区创建「❔」问题卡。blocking=true 时提交后立即结束本轮（卡片存在期间禁用发消息/刷新），用户回答后以带答案的新消息开新一轮续跑；blocking=false 时立即返回，用户回答后以插话反馈。',
       parameters: {
         questions: {
           type: 'array', required: true,
@@ -1144,7 +1121,7 @@ function registerTools(ctx, store) {
           description: '问题列表（1~20 个）。',
         },
         title: { type: 'string', description: '卡片标题（可选，缺省用 Agent 名称）' },
-        blocking: { type: 'boolean', description: '是否阻塞：true=结束本轮并等待用户回答后把答案作为返回值；false（默认）=立即返回，回答后插话反馈。' },
+        blocking: { type: 'boolean', description: '是否阻塞：true=提交后立即结束本轮，用户回答后以带答案的新消息续跑；false（默认）=立即返回，回答后插话反馈。' },
         timeoutMs: { type: 'number', description: 'blocking=true 时的最长等待毫秒数（默认 300000，上限 3600000）。' },
       },
       output: jsonOut,

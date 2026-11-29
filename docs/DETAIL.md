@@ -68,11 +68,11 @@
 - `team_hub_reply`：读最近回复。
 - `team_hub_create_agent`：新建卡片。
 - `team_hub_submit_panel`：以本会话绑定的 Agent 身份提交或**更新**内容。参数：`content`（展示型必填；question 可省略）、`location`（默认 `board` = 团队看板；`agentCard` = 卡片即时信息区；question/approval 类型强制到 agentCard）、`contentType`（默认 `plaintext`，另支持 `question`、`approval`）、`questions`（question 时的问题数组）、`blocking`（question/approval 是否阻塞，默认 false）、`timeoutMs`（blocking 等待上限，默认 300000）、`template`、`renderCode`、`title`、`layout`、`id`（可选，更新自己已提交的记录）。**没有 name 参数**——身份由会话绑定决定，无法冒充他人。
-- `team_hub_ask`：向用户提问的专用工具（等价于 `submit_panel` + `contentType:"question"`）。参数 `questions`（必填）、`title`、`blocking`（是否阻塞）、`timeoutMs`。`blocking=true` 时本工具结束本轮并等待用户回答，答案作为返回值；`blocking=false` 时立即返回，答案以插话反馈。
+- `team_hub_ask`：向用户提问的专用工具（等价于 `submit_panel` + `contentType:"question"`）。参数 `questions`（必填）、`title`、`blocking`（是否阻塞）、`timeoutMs`。`blocking=true` 时提交后立即结束本轮（卡片存在期间禁用发消息/刷新），用户回答后以带答案的新消息续跑；`blocking=false` 时立即返回，答案以插话反馈。
 - `team_hub_approval`：提交审批卡的专用工具（等价于 `submit_panel` + `contentType:"approval"`）。参数 `question`（必填）、`detail`、`title`、`blocking`（是否阻塞）。`blocking=true` 时提交后立即结束本轮、卡片存在期间禁用该 Agent 的「发消息」「刷新实例」，用户点允许/拒绝后以新消息续跑；`blocking=false` 时保持当前行为。
   - **阻塞语义（ask 与 approval 通用）**：`blocking=true` 会在工具调用后结束本轮，并让 Agent 卡片的「发消息」「刷新实例」按钮进入禁用（阻塞）状态，直到用户在该 Agent 卡片的临时消息区完成回答/裁决，卡片移除后自动恢复；`blocking=false` 保持原有行为。
   - 展示型 `contentType` 6 种自动美化渲染：`plaintext`、`markdown`、`html`、`csv`、`list`、`json`。
-  - `contentType:"question"` 的 `questions` 每项：`{id, question, detail?, header?, options?:[{label, description?}], multiSelect?, input?}`。不填 options 就只有输入框。`blocking=true` 时本工具阻塞等待用户回答并返回格式化答案（等价于同步问用户）；`blocking=false` 时立即返回，答案随后以插话反馈给本 Agent。
+  - `contentType:"question"` 的 `questions` 每项：`{id, question, detail?, header?, options?:[{label, description?}], multiSelect?, input?}`。不填 options 就只有输入框。`blocking=true` 时提交后立即结束本轮，用户回答后以带答案的新消息续跑；`blocking=false` 时立即返回，答案随后以插话反馈给本 Agent。
 - **发消息弹窗 / 默认策略**：设置页「通用设置」里有「发消息默认策略」（排队/插话），弹窗用两个不同样式的按钮（🕒 排队=蓝色稳重、⚡ 插话=橙色醒目）发送，默认策略的按钮带「默认」标记；点另一个按钮即临时用该方式，不改设置。
 - 本插件不再保存工具调用记录；如需查看会话的工具调用，请到原生会话界面对应工具行查看。
 
