@@ -483,6 +483,16 @@ function boundariesOf(agent) {
 
 /* -------------------------- 从会话生成 Agent 设定 -------------------------- */
 
+/** 按 sessionId 反查所属工作区 id（画布按 workspaceId 过滤卡片，必须填上）。 */
+function workspaceOfSession(ctx, sessionId) {
+  try {
+    const registry = ctx.get('workspaceRegistry')
+    const list = registry?.list?.() || []
+    const ws = list.find((w) => (w.sessionIds || []).includes(sessionId))
+    return ws?.id ?? null
+  } catch { return null }
+}
+
 /** 取会话当前模型选择（provider/model/reasoningEffort），用于生成与切换模型。 */
 function sessionModelOf(ctx, sessionId) {
   const sessions = ctx.get('sessions')
@@ -642,7 +652,8 @@ function mountApi(ctx, store) {
                 provider: genModel.provider, model: genModel.model, reasoningEffort: genModel.reasoningEffort,
               })
               // 只返回草稿供用户确认；真正的创建在客户端点「创建 Agent」时走 /agent。
-              const workspaceId = body.workspaceId || null
+              // 工作区必须按会话反查，否则画布按 workspaceId 过滤时看不到这张卡。
+              const workspaceId = body.workspaceId || workspaceOfSession(ctx, sessionId)
               const draft = {
                 ...profile,
                 sessionId,
