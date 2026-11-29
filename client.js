@@ -438,7 +438,11 @@
 @keyframes th-pulse { 0%,100%{opacity:1} 50%{opacity:.45} }
 .th-body { padding:10px 12px; font-size:11.5px; color:var(--dsw-alias-label-secondary); line-height:1.55; }
 .th-role { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; min-height:34px; }
-.th-last { margin-top:8px; padding-top:8px; border-top:1px dashed var(--dsw-alias-border-l1); color:var(--dsw-alias-label-primary); max-height:54px; overflow:hidden; }
+.th-last { margin-top:8px; padding-top:8px; border-top:1px dashed var(--dsw-alias-border-l1); color:var(--dsw-alias-label-primary); line-height:1.5; }
+.th-last-text { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; text-overflow:ellipsis; word-break:break-word; }
+.th-last-tag { display:inline-block; font-size:9px; padding:1px 5px; margin-right:6px; border-radius:5px; background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-label-secondary); vertical-align:middle; }
+.th-last-reply { color:var(--dsw-alias-brand-primary); }
+.th-last-reply .th-last-tag { background:color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent); color:var(--dsw-alias-brand-primary); }
 .th-foot { display:flex; gap:6px; padding:9px 12px; border-top:1px solid var(--dsw-alias-border-l1); }
 .th-foot .th-btn { flex:1 1 auto; padding:5px 6px; font-size:11px; text-align:center; }
 .th-toast { position:absolute; left:50%; bottom:22px; transform:translateX(-50%) translateY(12px); background:var(--dsw-alias-bg-overlay); border:1px solid var(--dsw-alias-border-l2); color:var(--dsw-alias-label-primary); padding:9px 16px; border-radius:10px; font-size:12px; opacity:0; pointer-events:none; transition:opacity .24s ease, transform .24s ease; z-index:50; box-shadow:0 8px 28px rgba(0,0,0,.2); }
@@ -501,6 +505,19 @@
 .th-setting-block .th-field-label { flex:0 0 100%; font-size:12px; font-weight:650; color:var(--dsw-alias-label-primary); }
 .th-setting-block .th-hint { flex:0 0 100%; margin:0; }
 .th-field-label { font-size:12px; font-weight:650; color:var(--dsw-alias-label-primary); }
+/* 会话标题旁「创建Agent」按钮 */
+.th-create-agent-btn { appearance:none; border:1px solid var(--dsw-alias-border-l2); background:var(--dsw-alias-bg-layer-2); color:var(--dsw-alias-brand-primary); border-radius:7px; padding:3px 8px; font-size:11px; font-weight:650; font-family:inherit; white-space:nowrap; cursor:pointer; transition:all .16s ease; }
+.th-create-agent-btn:hover { background:color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, var(--dsw-alias-bg-layer-2)); border-color:var(--dsw-alias-brand-primary); }
+.th-create-agent-btn.done { color:var(--dsw-alias-state-success-primary, var(--dsw-alias-brand-primary)); border-color:var(--dsw-alias-state-success-primary, var(--dsw-alias-brand-primary)); }
+/* 从会话创建 Agent 弹窗 */
+.th-create-modal { width:min(520px, 94vw); }
+.th-create-body { max-height:70vh; overflow-y:auto; }
+.th-create-modes { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
+.th-create-status { padding:40px 20px; text-align:center; font-size:12px; color:var(--dsw-alias-label-secondary); animation:th-pulse 1.2s ease-in-out infinite; }
+.th-create-error { padding:16px; border-radius:8px; background:color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent); color:var(--dsw-alias-state-error-primary); font-size:12px; word-break:break-word; }
+.th-create-review-hint { margin-bottom:12px; padding:8px 10px; border-radius:8px; background:var(--dsw-alias-bg-layer-2); font-size:11px; color:var(--dsw-alias-label-secondary); }
+.th-create-body .th-field { margin-bottom:10px; }
+.th-create-body .th-field label { display:block; font-size:11px; font-weight:650; margin-bottom:4px; color:var(--dsw-alias-label-primary); }
 @keyframes th-slide { from{opacity:0; transform:translateX(10px)} to{opacity:1; transform:none} }
 /* 团队看板独立界面（整屏） */
 .th-board-view { display:flex; flex-direction:column; width:100%; height:100%; min-height:0; background:var(--dsw-alias-bg-base); color:var(--dsw-alias-label-primary); font-family:inherit; }
@@ -781,7 +798,21 @@
             ),
             h('div', { className: 'th-body' },
               h('div', { className: 'th-role' }, agent.duties || agent.identity || '暂无职责说明'),
-              agent.lastMessage ? h('div', { className: 'th-last', title: agent.lastMessage }, agent.lastMessage) : null,
+              // 单块覆盖式最新内容：发给它的消息 与 它自己的最新回复，取时间更新的一条。
+              (() => {
+                const msgAt = Number(agent.lastMessageAt) || 0
+                const replyAt = Number(agent.lastReplyAt) || 0
+                const isReply = replyAt > msgAt && !!agent.lastReply
+                const text = isReply ? agent.lastReply : agent.lastMessage
+                if (!text) return null
+                return h('div', {
+                  className: `th-last ${isReply ? 'th-last-reply' : ''}`,
+                  title: `${isReply ? '最新回复' : '收到的消息'}：${text}`,
+                },
+                  h('span', { className: 'th-last-tag' }, isReply ? '最新回复' : '收到的消息'),
+                  h('span', { className: 'th-last-text' }, text),
+                )
+              })(),
             ),
             !sid
               ? h('div', null,
@@ -1118,6 +1149,22 @@
                               onClick: () => setSetting('approvalMode', v),
                             }, label)),
                           ),
+                          h('div', { className: 'th-setting-block' },
+                            h('div', { className: 'th-field-label' }, t('generateAgentModelMode')),
+                            h('div', { className: 'th-hint' }, t('generateAgentModelHint')),
+                            [['current', t('genModelCurrent')], ['specified', t('genModelSpecified')], ['manual', t('genModelManual')]].map(([v, label]) => h('button', {
+                              key: v,
+                              className: `th-btn ${(data?.settings?.generateAgentModelMode || 'current') === v ? 'primary' : ''}`,
+                              onClick: () => setSetting('generateAgentModelMode', v),
+                            }, label)),
+                            (data?.settings?.generateAgentModelMode || 'current') === 'specified'
+                              ? h('input', {
+                                  className: 'th-input', placeholder: 'provider/model',
+                                  value: data?.settings?.generateAgentModelSpec || '',
+                                  onChange: (e) => setSetting('generateAgentModelSpec', e.target.value),
+                                  style: { marginTop: 8 },
+                                }) : null,
+                          ),
                         ),
                   ),
             ),
@@ -1343,6 +1390,158 @@
               ),
             ),
           ),
+        )
+      }
+
+      /** 会话标题旁的「创建Agent」按钮：自带弹窗状态，portal 到 body 不被标题栏裁剪。 */
+      function CreateAgentHeaderButton({ sessionId }) {
+        const [open, setOpen] = useState(false)
+        const [done, setDone] = useState(false)
+        const btn = h('button', {
+          type: 'button', className: `th-create-agent-btn ${done ? 'done' : ''}`,
+          title: '根据当前会话内容创建一个 Agent',
+          onClick: () => { setDone(false); setOpen(true) },
+        }, done ? '✓ 已创建' : '＋ 创建Agent')
+        if (!open) return btn
+        return h('span', null, btn,
+          h(CreateAgentModal, {
+            sessionId,
+            onClose: () => setOpen(false),
+            onCreated: () => { setDone(true); setTimeout(() => setDone(false), 3000) },
+          }),
+        )
+      }
+
+      /**
+       * 从会话创建 Agent 的弹窗（portal 到 body，避免被会话标题栏 overflow 裁剪）。
+       * 动态字段由 LLM 生成，静态字段（模型/提示词/权限）自动取当前会话，可编辑后创建。
+       */
+      function CreateAgentModal({ sessionId, onClose, onCreated }) {
+        const ReactDOM = require('react-dom')
+        const [phase, setPhase] = useState('choose') // choose / generating / review / error
+        const [mode, setMode] = useState('current') // current / specified / manual
+        const [specified, setSpecified] = useState('')
+        const [models, setModels] = useState([])
+        const [chosenModel, setChosenModel] = useState(null)
+        const [form, setForm] = useState(null)
+        const [err, setErr] = useState('')
+        // 生成用模型的默认策略来自设置页；设置里选「每次手动选择」则弹窗里默认 manual。
+        useEffect(() => {
+          api('/settings').then((d) => {
+            const s = d?.settings || {}
+            const m = ['current', 'specified', 'manual'].includes(s.generateAgentModelMode) ? s.generateAgentModelMode : 'current'
+            setMode(m)
+            if (s.generateAgentModelSpec) setSpecified(s.generateAgentModelSpec)
+          }).catch(() => {})
+        }, [])
+
+        const loadModels = useCallback(async () => {
+          try {
+            const c = await api('/model-catalog')
+            const list = []
+            for (const g of (c?.groups || [])) {
+              for (const m of (g.models || [])) list.push({ provider: g.id, model: m.id, name: `${g.name} · ${m.name}` })
+            }
+            setModels(list)
+            return list
+          } catch { return [] }
+        }, [])
+        useEffect(() => { loadModels() }, [loadModels])
+
+        const generate = async () => {
+          let genModel = null
+          if (mode === 'current') genModel = null // 交给 Host 用当前会话模型
+          else if (mode === 'manual') {
+            genModel = chosenModel || null
+            if (!genModel) { setErr('请先选择用于生成的模型'); setPhase('error'); return }
+          } else {
+            const found = models.find((m) => `${m.provider}/${m.model}` === specified)
+            if (!found) { setErr('请填写有效的模型，如 provider/model'); setPhase('error'); return }
+            genModel = { provider: found.provider, model: found.model }
+          }
+          setPhase('generating'); setErr('')
+          try {
+            const agent = await api('/agent-from-session', { method: 'POST', body: {
+              sessionId,
+              generateModel: genModel,
+              model: null, // 建卡时沿用当前会话模型（Host 侧 sessionModelOf 获取）
+            } })
+            setForm(agent)
+            setPhase('review')
+          } catch (e) { setErr(e.message || '生成失败'); setPhase('error') }
+        }
+
+        const setField = (k, v) => setForm((f) => ({ ...f, [k]: v }))
+        const finish = async () => {
+          try {
+            const saved = await api('/agent', { method: 'POST', body: form })
+            onCreated?.(saved)
+            onClose()
+          } catch (e) { setErr(e.message || '保存失败'); setPhase('error') }
+        }
+
+        const body = h('div', { className: 'th-modal th-create-modal' },
+          h('div', { className: 'th-form-head' },
+            h('h3', null, '从会话创建 Agent'),
+            h('button', { className: 'th-x', onClick: onClose }, '×'),
+          ),
+          h('div', { className: 'th-create-body' },
+            phase === 'choose' ? h('div', null,
+              h('div', { className: 'th-field-label' }, '生成用的模型'),
+              h('div', { className: 'th-hint' }, '大模型将根据当前会话内容生成 Agent 的名称、图标、身份与职责边界。'),
+              h('div', { className: 'th-create-modes' },
+                [['current', '当前会话模型'], ['specified', '指定模型'], ['manual', '每次手动选择']].map(([v, label]) =>
+                  h('button', { key: v, className: `th-btn ${mode === v ? 'primary' : ''}`, onClick: () => setMode(v) }, label)),
+              ),
+              mode === 'specified' ? h('input', {
+                className: 'th-input', placeholder: '如 deepseek/deepseek-chat',
+                value: specified, onChange: (e) => setSpecified(e.target.value),
+                style: { marginTop: 10 },
+              }) : null,
+              mode === 'manual' ? h('div', { style: { marginTop: 10 } },
+                h(Dropdown, {
+                  value: chosenModel ? `${chosenModel.provider}/${chosenModel.model}` : '',
+                  placeholder: '选择模型',
+                  options: models.map((m) => ({ value: `${m.provider}/${m.model}`, label: m.name })),
+                  onChange: (v) => { const f = models.find((m) => `${m.provider}/${m.model}` === v); if (f) setChosenModel(f) },
+                }),
+              ) : null,
+              h('div', { className: 'th-modal-foot' },
+                h('button', { className: 'th-btn', onClick: onClose }, '取消'),
+                h('button', { className: 'th-btn primary', onClick: generate }, '开始生成'),
+              ),
+            ) : null,
+            phase === 'generating' ? h('div', { className: 'th-create-status' }, '正在根据会话内容生成 Agent 设定…') : null,
+            phase === 'error' ? h('div', null,
+              h('div', { className: 'th-create-error' }, err || '生成失败'),
+              h('div', { className: 'th-modal-foot' },
+                h('button', { className: 'th-btn', onClick: onClose }, '关闭'),
+                h('button', { className: 'th-btn primary', onClick: generate }, '重试'),
+              ),
+            ) : null,
+            phase === 'review' && form ? h('div', null,
+              h('div', { className: 'th-create-review-hint' }, '已生成设定，可修改后创建。模型与权限取自当前会话。'),
+              h('div', { className: 'th-form-row' },
+                h('div', { className: 'th-field' }, h('label', null, '图标'),
+                  h('input', { className: 'th-input', value: form.icon || '', onChange: (e) => setField('icon', e.target.value), style: { maxWidth: 72 } })),
+                h('div', { className: 'th-field' }, h('label', null, '名称'),
+                  h('input', { className: 'th-input', value: form.name || '', onChange: (e) => setField('name', e.target.value) })),
+              ),
+              h('div', { className: 'th-field' }, h('label', null, '身份设定'),
+                h('textarea', { className: 'th-textarea th-sm', value: form.identity || '', onChange: (e) => setField('identity', e.target.value), style: { minHeight: 60 } })),
+              h('div', { className: 'th-field' }, h('label', null, '职责边界'),
+                h('textarea', { className: 'th-textarea th-sm', value: form.duties || '', onChange: (e) => setField('duties', e.target.value), style: { minHeight: 80 } })),
+              h('div', { className: 'th-info-note' }, `模型：${form.model || '（当前会话模型）'} · 权限：${form.defaultPermission || '（继承宿主）'}`),
+              h('div', { className: 'th-modal-foot' },
+                h('button', { className: 'th-btn', onClick: onClose }, '取消'),
+                h('button', { className: 'th-btn primary', disabled: !form.name?.trim(), onClick: finish }, '创建 Agent'),
+              ),
+            ) : null,
+          ),
+        )
+        return ReactDOM.createPortal(
+          h('div', { className: 'th-overlay', style: { zIndex: 3000 }, onPointerDown: (e) => { if (e.target === e.currentTarget) onClose() } }, body),
+          document.body,
         )
       }
 
@@ -2641,6 +2840,8 @@
           defaultTag: '默认', sendDefaultMode: '发消息默认策略', sendDefaultModeHint: '新打开发消息弹窗时默认选中的方式；弹窗里点另一个按钮可临时改用，不改变此默认值。',
           approvalMode: '审批标签页模式', approvalModeHint: 'Agent 卡片右侧即时信息区如何展示系统审批。',
           approvalMirror: '只读镜像 + 跳转', approvalTakeover: '由插件接管审批', approvalMirrorTakeover: '镜像 + 可选接管',
+          generateAgentModelMode: '创建 Agent 时生成用模型', generateAgentModelHint: '从会话创建 Agent 时，用哪个模型根据会话内容生成设定。',
+          genModelCurrent: '当前会话模型', genModelSpecified: '指定模型', genModelManual: '每次手动选择',
         },
         en: {
           title: 'Team Hub', panel: 'Team canvas', workspaceAction: 'Open in Team Hub', refresh: 'Refresh', newAgent: 'New agent',
@@ -2680,6 +2881,8 @@
           defaultTag: 'Default', sendDefaultMode: 'Default send mode', sendDefaultModeHint: 'Preselected mode when the send dialog opens; clicking the other button overrides it just once.',
           approvalMode: 'Approval tab mode', approvalModeHint: 'How the agent card spot shows system approval requests.',
           approvalMirror: 'Read-only + jump', approvalTakeover: 'Plugin takes over', approvalMirrorTakeover: 'Mirror + optional takeover',
+          generateAgentModelMode: 'Model for Agent generation', generateAgentModelHint: 'Which model generates the profile when creating an Agent from a session.',
+          genModelCurrent: 'Current session model', genModelSpecified: 'Specified model', genModelManual: 'Choose each time',
         },
       }
 
@@ -2721,6 +2924,11 @@
           name: 'sidebar.panellist', id: PANEL_ID, order: 6, label: () => t('panel'), locale: NS,
         }, HubIcon))
         ctx.slots.inject('contextMenu.icon', () => ctx.slots.register({ name: 'contextMenu.icon', key: 'team-hub.icon' }, () => h(HubIcon, { size: 16 })))
+
+        // 会话标题旁「创建Agent」按钮（session 作用域标题 actions 槽）。
+        ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({
+          name: 'conversation.session.header.actions', id: 'team-hub-create-agent', order: 5, locale: NS,
+        }, (props) => h(CreateAgentHeaderButton, { sessionId: props.sessionId })))
 
         ctx.inject(['contextMenus'], (svc) => {
           try {

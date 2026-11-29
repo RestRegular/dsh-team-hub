@@ -13,7 +13,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, BlockAssembler } from '@deepseek-ai/dsh-llm'
 
 const NS = 'dsh-team-hub'
 const log = (...a) => console.log(`[${NS}]`, ...a)
@@ -132,6 +132,10 @@ function createStore() {
         duties: String(input.duties ?? existing?.duties ?? '').slice(0, 4000),
         savePrompt: String(input.savePrompt ?? existing?.savePrompt ?? '').slice(0, 4000),
         restorePrompt: String(input.restorePrompt ?? existing?.restorePrompt ?? '').slice(0, 4000),
+        // 会话模型（从会话创建 Agent 时记录，provider/model 用 '/' 连接）；卡片最新回复缓存。
+        model: String(input.model ?? existing?.model ?? ''),
+        lastReply: String(input.lastReply ?? existing?.lastReply ?? '').slice(0, 8000),
+        lastReplyAt: Number.isFinite(input.lastReplyAt) ? input.lastReplyAt : (existing?.lastReplyAt ?? 0),
         // 会话默认权限预设（走 DSH 原生 /permission）；0=不自动刷新，>0=上下文占用百分比阈值。
         defaultPermission: String(input.defaultPermission ?? existing?.defaultPermission ?? ''),
         contextLimit: Number.isFinite(input.contextLimit) ? input.contextLimit : (existing?.contextLimit ?? 0),
@@ -145,6 +149,7 @@ function createStore() {
         },
         status: existing?.status ?? 'idle',
         lastMessage: existing?.lastMessage ?? '',
+        lastMessageAt: Number.isFinite(input.lastMessageAt) ? input.lastMessageAt : (existing?.lastMessageAt ?? 0),
         updatedAt: Date.now(),
       }
       if (existing) Object.assign(existing, agent)
@@ -195,7 +200,7 @@ function createStore() {
       board.messages.push(record)
       if (board.messages.length > 500) board.messages.splice(0, board.messages.length - 500)
       const target = findAgent(to)
-      if (target) { target.lastMessage = record.text; target.status = 'working'; target.updatedAt = Date.now() }
+      if (target) { target.lastMessage = record.text; target.lastMessageAt = Date.now(); target.status = 'working'; target.updatedAt = Date.now() }
       save()
       return record
     },
@@ -204,7 +209,7 @@ function createStore() {
       board.tasks.push(task)
       if (board.tasks.length > 500) board.tasks.splice(0, board.tasks.length - 500)
       const target = findAgent(to)
-      if (target) { target.lastMessage = text; target.status = 'working'; target.updatedAt = Date.now() }
+      if (target) { target.lastMessage = text; target.lastMessageAt = Date.now(); target.status = 'working'; target.updatedAt = Date.now() }
       save()
       return task
     },
@@ -476,6 +481,72 @@ function boundariesOf(agent) {
   return parts.join('\n')
 }
 
+/* -------------------------- 从会话生成 Agent 设定 -------------------------- */
+
+/** 取会话当前模型选择（provider/model/reasoningEffort），用于生成与切换模型。 */
+function sessionModelOf(ctx, sessionId) {
+  const sessions = ctx.get('sessions')
+  const session = sessions?.get?.(sessionId)
+  const header = session?.requestHeader?.()
+  if (header?.config?.provider && header?.config?.model) {
+    return { provider: header.config.provider, model: header.config.model, reasoningEffort: header.config.reasoningEffort }
+  }
+  const def = ctx.get('agentDefaultModel')?.currentSelection?.()
+  if (def?.provider && def?.model) return { provider: def.provider, model: def.model, reasoningEffort: def.reasoningEffort }
+  return null
+}
+
+/**
+ * 用大模型根据会话内容生成 Agent 的动态字段（名称/图标/身份/职责边界）。
+ * model = 用户指定（当前会话模型 / 指定模型）；静态信息（模型、默认提示词、权限）由调用方直接取。
+ */
+async function generateAgentProfile(ctx, { sessionId, provider, model, reasoningEffort }) {
+  const sessions = ctx.get('sessions')
+  const session = sessions?.get?.(sessionId)
+  if (!session) throw new Error('会话未激活，无法读取内容')
+  // 取最近的消息作为素材（deriveMessages 已投影，包含 user/assistant）。
+  const msgs = session.deriveMessages().slice(-40)
+  const digest = msgs.map((m) => {
+    const text = Array.isArray(m.content)
+      ? m.content.filter((b) => b && typeof b.text === 'string').map((b) => b.text).join(' ')
+      : ''
+    return `${m.role}: ${String(text).slice(0, 600)}`
+  }).filter((s) => s.trim().length > 4).join('\n').slice(0, 12000)
+  const system = [
+    '你是团队中枢的 Agent 设定生成器。根据给定会话内容，推断这个会话中的助手适合被定义成什么 Agent。',
+    '只输出一个紧凑 JSON 对象，不要 Markdown 代码块、不要多余解释，字段：',
+    '{"name":"简短的Agent名称(不超过12字)","icon":"一个emoji","identity":"身份设定(1-3句)","duties":"职责边界(2-4句，说明负责什么、不负责什么)"}',
+  ].join('\n')
+  const options = {
+    provider, model,
+    ...(reasoningEffort ? { reasoningEffort } : {}),
+    messages: [createUserMessage({
+      content: [{ type: 'text', text: `会话内容摘要：\n${digest || '（会话暂无内容，请给出一个通用的研发协作 Agent 设定）'}` }],
+      source: { kind: 'team-hub', form: 'agent-generate' },
+    })],
+    system,
+    maxTokens: 800,
+    temperature: 0.3,
+    sessionId,
+  }
+  const assembler = new BlockAssembler()
+  for await (const chunk of ctx.llm.stream(options)) assembler.push(chunk)
+  const text = assembler.blocks()
+    .filter((b) => b && b.type === 'text' && typeof b.text === 'string')
+    .map((b) => b.text).join('').trim()
+  // 容错解析：剥掉可能的代码围栏与前后杂字。
+  let raw = text.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim()
+  const s = raw.indexOf('{'), e = raw.lastIndexOf('}')
+  if (s < 0 || e < s) throw new Error('模型未返回有效的设定 JSON')
+  const data = JSON.parse(raw.slice(s, e + 1))
+  return {
+    name: String(data.name || '新Agent').slice(0, 40),
+    icon: String(data.icon || '🤖').slice(0, 8),
+    identity: String(data.identity || '').slice(0, 2000),
+    duties: String(data.duties || '').slice(0, 4000),
+  }
+}
+
 /* --------------------------------------------------------------- HTTP API */
 
 function refuseRequest(ctx, req) {
@@ -542,6 +613,48 @@ function mountApi(ctx, store) {
             return writeJson(res, { ok: true, value: store.restoreAgent(body.id) })
           }
           if (path === '/move' && method === 'POST') return writeJson(res, { ok: true, value: store.moveAgent(await readBody(req)) })
+          // 从会话创建 Agent：动态字段由 LLM 生成，静态字段（模型/提示词/权限）直接取当前会话。
+          if (path === '/agent-from-session' && method === 'POST') {
+            const body = await readBody(req)
+            const sessionId = String(body.sessionId || '')
+            if (!sessionId) return writeJson(res, { ok: false, error: { message: '缺少 sessionId' } }, 400)
+            // 已绑定到某 Agent 的会话不重复创建。
+            const bound = store.findBySession(sessionId)
+            if (bound) return writeJson(res, { ok: false, error: { message: `该会话已绑定到 Agent「${bound.name}」` } }, 409)
+            try {
+              // 静态信息：默认提示词取全局设置，权限/模型取当前会话投影与请求头。
+              const settings = store.getSettings()?.settings || {}
+              const savePrompt = body.savePrompt || settings.savePromptTemplate || '请总结当前进度与待办，写入你的记忆，方便在新会话中恢复。完成后回复“已保存”。'
+              const restorePrompt = body.restorePrompt || settings.restorePromptTemplate || '请从记忆中恢复之前的进度与待办，继续工作。'
+              const info = await sessionInfo(ctx, sessionId)
+              const chosenModel = body.model // {provider, model, reasoningEffort?} 或 null(=当前会话模型)
+              const model = chosenModel?.provider && chosenModel?.model
+                ? { provider: chosenModel.provider, model: chosenModel.model, reasoningEffort: chosenModel.reasoningEffort }
+                : sessionModelOf(ctx, sessionId)
+              const genModel = body.generateModel?.provider && body.generateModel?.model
+                ? body.generateModel
+                : (model || undefined)
+              if (!genModel?.provider || !genModel?.model) throw new Error('没有可用于生成的模型，请在会话里先发一条消息或指定模型')
+              const profile = await generateAgentProfile(ctx, {
+                sessionId,
+                provider: genModel.provider, model: genModel.model, reasoningEffort: genModel.reasoningEffort,
+              })
+              // 只返回草稿供用户确认；真正的创建在客户端点「创建 Agent」时走 /agent。
+              const workspaceId = body.workspaceId || null
+              const draft = {
+                ...profile,
+                sessionId,
+                workspaceId,
+                savePrompt, restorePrompt,
+                defaultPermission: info?.permission || '',
+                model: model ? `${model.provider}/${model.model}` : '',
+                permissions: { denyTools: [], writeFiles: [], readFiles: [], canCreateAgent: false },
+                x: 80 + (store.snapshot().agents.length % 5) * 260,
+                y: 80 + Math.floor((store.snapshot().agents.length % 15) / 5) * 220,
+              }
+              return writeJson(res, { ok: true, value: draft })
+            } catch (error) { return writeJson(res, { ok: false, error: { message: error?.message || String(error) } }, 500) }
+          }
           if (path === '/task' && method === 'POST') {
             const body = await readBody(req)
             const target = store.findAgent(body.to)
@@ -1028,6 +1141,18 @@ function registerApprovalWatcher(ctx, store) {
       const sessionId = session?.id
       const agent = sessionId && store.findBySession(sessionId)
       if (!agent) return
+      // 跟踪该 Agent 最新回复：assistant/message 事件落盘时缓存文本+时间，供卡片中部覆盖式展示。
+      if (event.type === 'assistant/message') {
+        const content = event.data?.message?.content
+        const text = Array.isArray(content)
+          ? content.filter((b) => b && typeof b.text === 'string').map((b) => b.text).join('').trim()
+          : ''
+        if (text) {
+          agent.lastReply = text.slice(0, 8000)
+          agent.lastReplyAt = Date.now()
+          store.save()
+        }
+      }
       if (event.type === 'approval/asked') {
         const d = event.data || {}
         const panelId = 'approval-' + String(d.id || '')
