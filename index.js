@@ -530,7 +530,9 @@ async function generateAgentProfile(ctx, { sessionId, provider, model, reasoning
     sessionId,
   }
   const assembler = new BlockAssembler()
-  for await (const chunk of ctx.llm.stream(options)) assembler.push(chunk)
+  const llm = ctx.get('llm') // Cordis 禁止未 inject 时用 ctx.llm 属性，必须走 ctx.get。
+  if (!llm || typeof llm.stream !== 'function') throw new Error('LLM 服务不可用')
+  for await (const chunk of llm.stream(options)) assembler.push(chunk)
   const text = assembler.blocks()
     .filter((b) => b && b.type === 'text' && typeof b.text === 'string')
     .map((b) => b.text).join('').trim()
