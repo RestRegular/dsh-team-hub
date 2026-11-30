@@ -283,9 +283,17 @@
         const resolvers = { current: approvalResolvers }
         useEffect(() => {
           if (!ctx?.remote?.$on) return
-          const sidOf = (payload) => payload?.agent?.session?.id
-          const push = (kind, payload) => {
-            const sid = sidOf(payload)
+          // 关键：转发到 client 后 request 里没有 agent 字段，session 身份在 $on 回调的 this（agent-scoped
+          // context）上——宿主原生 question 插件就是用 ctx.sessions.scopeOf(this) 取 sessionId。
+          // 旧代码用 request.agent.session.id 恒为 undefined，导致 307 行直接 next()、临时区不显示。
+          const sidOf = (payload, owner) => {
+            try {
+              const s = ctx.sessions?.scopeOf?.(owner)
+              if (s != null) return String(s)
+            } catch {}
+            return payload?.agent?.session?.id
+          }
+          const push = (kind, payload, sid) => {
             if (!sid) return
             const text = kind === 'approval'
               ? `审批请求：${payload.toolName || ''}${payload.reason ? ` — ${payload.reason}` : ''}`
@@ -296,13 +304,13 @@
           // 不再按 takeover/mirrorTakeover 注册 resolver——本插件的 $on 监听器排在原生审批 UI
           // 之后拿不到 waterfall 事件（见记忆 7189b80b），旧设置里残留的接管值若仍注册 resolver
           // 会造成永不 settle 的挂起请求。故这里无条件 next()，并给气泡留一条审计通知。
-          const onApproval = (request, next) => {
-            push('approval', request)
+          const onApproval = function (request, next) {
+            push('approval', request, sidOf(request, this))
             return next()
           }
           // 系统 ask：镜像/接管三策略，与审批一致；接管时返回 {answers} 而不是 next()。
-          const onQuestion = (request, next) => {
-            const sid = sidOf(request)
+          const onQuestion = function (request, next) {
+            const sid = sidOf(request, this)
             const mode = askModeRef?.current || 'mirror'
             if (!sid) return next()
             const questions = (request.questions || []).map((q) => ({
@@ -315,7 +323,7 @@
               input: true, // 系统 ask 统一给输入框（原生也支持 custom）
             }))
             // 镜像模式：只读标签镜像到临时区 + 记录气泡，交还原生 UI 回答。
-            push('question', request)
+            push('question', request, sid)
             if (mode !== 'takeover' && mode !== 'mirrorTakeover') {
               askMirrorMap.set(sid, { questions })
               emitAsk()
