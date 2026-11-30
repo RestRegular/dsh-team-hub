@@ -21,6 +21,23 @@
       const API = '/team-hub/api'
       const TAB_KIND = 'team-hub-canvas'
       const TAB_ID = '@restregular/dsh-team-hub/canvas'
+      // 生成 requestId：http 非安全上下文（如 127.0.0.1 之外的局域网/移动端）里
+      // crypto.randomUUID 不存在，必须回退，否则实例化/刷新 Agent 会抛 "crypto.randomUUID is not a function"。
+      const uuid = () => {
+        try {
+          if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID()
+        } catch {}
+        try {
+          const b = new Uint8Array(16)
+          if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(b)
+          else for (let i = 0; i < 16; i++) b[i] = Math.floor(Math.random() * 256)
+          b[6] = (b[6] & 0x0f) | 0x40
+          b[8] = (b[8] & 0x3f) | 0x80
+          const hex = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
+          return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+        } catch {}
+        return `${Date.now().toString(16)}-${Math.random().toString(16).slice(2)}`
+      }
       let boundWorkspace = null
       let boundWorkspaceTitle = ''
       let sidebarRightSvc = null
@@ -2722,7 +2739,7 @@
             const sessionId = await ctx.sessions.create({ workspaceId: ws })
             await ctx.sessions.using(sessionId, { source: 'teamHub' }, async (ref) => {
               await ref.ready
-              return ref.binding.session.prompt([{ type: 'text', text: initText(agent) }], 'queue', undefined, crypto.randomUUID())
+              return ref.binding.session.prompt([{ type: 'text', text: initText(agent) }], 'queue', undefined, uuid())
             })
             await renameTeamSession(ctx, sessionId, agent.name)
             if (agent.defaultPermission) {
@@ -2774,7 +2791,7 @@
             if (saveText.trim()) {
               await ctx.sessions.using(oldSid, { source: 'teamHub' }, async (ref) => {
                 await ref.ready
-                const res = await ref.binding.session.prompt([{ type: 'text', text: saveText.trim() }], 'queue', undefined, crypto.randomUUID())
+                const res = await ref.binding.session.prompt([{ type: 'text', text: saveText.trim() }], 'queue', undefined, uuid())
                 if (res && res.ok === false) throw new Error(res.error?.message || '保存提示词发送失败')
               })
               // 2) 等旧会话这一轮跑完（wait 在 idle / input-required / timeout 时返回）
@@ -2800,7 +2817,7 @@
               await ref.ready
               trace('发送初始化设定（含恢复进度）')
               const initRes = await ref.binding.session.prompt(
-                [{ type: 'text', text: initText(agent, restoreText || t('defaultRestorePrompt')) }], 'queue', undefined, crypto.randomUUID())
+                [{ type: 'text', text: initText(agent, restoreText || t('defaultRestorePrompt')) }], 'queue', undefined, uuid())
               if (initRes && initRes.ok === false) throw new Error(initRes.error?.message || '发送初始化设定失败')
               // 6b) 重发旧会话未处理的排队消息（按原顺序，均按 queue 投递，保证顺序确定）。
               if (pending.length) {
@@ -2808,7 +2825,7 @@
                 for (const item of pending) {
                   const r = await ref.binding.session.prompt(
                     [{ type: 'text', text: `【刷新前排队消息·已转移】\n${item.text}` }],
-                    'queue', undefined, crypto.randomUUID())
+                    'queue', undefined, uuid())
                   if (r && r.ok === false) throw new Error(r.error?.message || '重发排队消息失败')
                 }
                 log(`已重发 <b>${pending.length}</b> 条排队消息到新会话`)
